@@ -1,0 +1,120 @@
+# claude-sessions
+
+A block listing every Claude Code session on this machine and whether it
+is **blocked** (waiting on a permission prompt or a question), **working**
+or **idle**, with how long it has been so. Blocked sessions come first,
+then working, then idle, the longest waiting first. Under the table, a card
+shows the selected session's directory, what you last asked, and the tool
+it is running or the prompt it is waiting on.
+
+- `↑`/`↓` (or `k`/`j`), `Home`/`End` move.
+- `Enter` (or `o`, or a double click) focuses the session's pane.
+- `r` reads the session files again (the block also does so every 2 seconds).
+- **Show Claude sessions** in the palette, bound to `alt+shift+cmd+c`, floats
+  the block over the top right of whichever tab you are in, bringing it from
+  another tab or from where it was parked; run it again while the block has
+  focus to park it.
+- **Follow mode**: while the block floats, it moves to each tab you switch to,
+  still floating and without taking focus, in the corner you last dragged it
+  to and at the size you last gave it. In a split tab it floats over the pane
+  holding that corner, so it sits in the tab's own corner; a pane smaller
+  than the block squeezes it there without changing the size it comes back
+  to. **Toggle Claude sessions following tabs** in the palette turns it off
+  or on (on by default).
+- **Status segment**: the widget bar's Plugin segments widget shows "1
+  blocked · 2 working" whichever pane has focus; clicking it shows the block.
+  Where Tern has plugin widgets, a **Claude sessions** widget (palette › Edit
+  widgets…) shows the same with every session in its tooltip. The host half
+  writes the summary to the plugin's data folder and the window half reads
+  it, so it counts the sessions on the machine the window runs on.
+
+The states come from Claude Code hooks: `hook.sh` records each session's
+latest event, and the `$TERN_PANE` it runs in, under
+`~/.claude/tern-sessions/<session_id>/`. A session's title is the one
+Claude Code gives its terminal, else your last prompt.
+
+| Latest event | Status |
+| --- | --- |
+| `Notification` (`permission_prompt`, `elicitation_dialog`) | blocked |
+| `UserPromptSubmit`, `PreToolUse`, `PostToolUse` | working |
+| `Stop`, `SessionStart`, other `Notification`s | idle |
+| `SessionEnd` | removed |
+
+A session whose Tern pane has closed disappears; one outside Tern is
+dropped a day after its last event. Pressing `Esc` mid-turn fires no hook,
+so that session shows working until its next prompt.
+
+## History
+
+`Tab` (or `2`, or the **History** button) shows the 25 most recently used
+saved sessions, grouped by project, the most recently used project first.
+A session in a `.claude/worktrees/<name>` worktree groups under its
+repository, with the worktree's name beside its branch. Each row shows the
+session's name (yours, else Claude's title, else its last prompt), branch
+and when it was last used; a dot marks one running now, and the selected
+row's last prompt shows under the list.
+
+- `Enter` (or `o`, or a double click) resumes the session in a new tab in
+  its folder: `claude --resume <id>` in a login shell that stays when Claude
+  exits. A session already running in a pane gets that pane instead.
+- `m` shows 25 more; `r` reads again; `Tab` (or `1`) goes back to Active.
+
+`history.sh` reads the transcripts in `~/.claude/projects`: it lists the
+newest by modified time and greps each for its folder, branch and titles,
+so the plugin never loads a whole transcript. What it read is cached in the
+plugin's data folder (`history-cache.json`) by modified time, so only new or
+changed sessions are read again. History reads when you open it (at most
+every 30 seconds) or press `r`, never in the background.
+
+## Install
+
+From the root of your clone of this repo, load the folder in place; Tern
+reloads it on every save:
+
+```sh
+tern plugin link .
+```
+
+Then copy the hook where Claude Code can run it:
+
+```sh
+mkdir -p ~/.claude/hooks
+cp hook.sh ~/.claude/hooks/tern-sessions.sh
+chmod +x ~/.claude/hooks/tern-sessions.sh
+```
+
+and add it to `~/.claude/settings.json`, merging with any `hooks` you have:
+
+```json
+{
+  "hooks": {
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh SessionStart" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh UserPromptSubmit" }] }],
+    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh PreToolUse" }] }],
+    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh PostToolUse" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh Notification" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh Stop" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/.claude/hooks/tern-sessions.sh SessionEnd" }] }]
+  }
+}
+```
+
+Sessions already running pick the hooks up when they restart. Set
+`CLAUDE_TERN_SESSIONS` in both Claude Code's and Tern's environment to keep
+the files somewhere else.
+
+For type-checking, `tern plugin types .` writes `tern.d.luau` here; add it
+to `luau-lsp.types.definitionFiles`.
+
+## Notes
+
+- The hook's files hold your latest prompt and the tool input of each
+  session (a command, a file path, an edit), in plain text and readable
+  only by you, like Claude Code's own transcripts. A session's folder goes
+  when it ends.
+- The plugin also keeps every floating pane in the window flat, not only
+  its own: Tern leans floats in 3D by default.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

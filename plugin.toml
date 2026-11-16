@@ -1,0 +1,12 @@
+schema = 1
+id = "claude-sessions"
+name = "Claude Sessions"
+version = "0.1.0"
+description = "Every Claude Code session on this machine and whether it is working, blocked or idle."
+icon = "sparkle"
+host = "host.luau"
+window = "window.luau"
+
+[[blocks]]
+id = "sessions"
+title = "Claude Sessions"
