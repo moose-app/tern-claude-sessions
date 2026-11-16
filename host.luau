@@ -290,6 +290,13 @@ local function load(): { Session }
 		-- A Tern pane that is gone took its session with it; elsewhere only
 		-- time tells.
 		if (pane and not info) or (not pane and now - since > STALE_S) then
+			-- A session that ended without SessionEnd (a crash, a closed
+			-- terminal) leaves its folder behind. Once it has been hidden a day,
+			-- remove it. Not sooner: a pane missing from one listing (a daemon
+			-- restart) must not lose a live session.
+			if now - since > STALE_S and string.match(id, "^[%w_-]+$") then
+				pcall(tern.fs.remove, dir)
+			end
 			continue
 		end
 		local start = record(dir, "start.json")

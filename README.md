@@ -45,7 +45,10 @@ Claude Code gives its terminal, else your last prompt.
 | `SessionEnd` | removed |
 
 A session whose Tern pane has closed disappears; one outside Tern is
-dropped a day after its last event. Pressing `Esc` mid-turn fires no hook,
+dropped a day after its last event. A session that ended without
+`SessionEnd` (a crash, a closed terminal) leaves its folder behind; the
+block removes it once it has been hidden for a day. Pressing `Esc` mid-turn
+fires no hook,
 so a session in a Tern pane shows idle once its pane has gone quiet for 5
 seconds (the window half shares which panes are busy in the plugin's data
 folder as `busy.json`); one outside Tern shows working until its next prompt.
