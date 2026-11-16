@@ -384,8 +384,30 @@ local WIDGET_FILE = tern.plugin.data .. "/widget.json"
 local raw: string? = nil
 local view: WidgetView? = nil
 
--- Every 500 ms: the widget's file every fourth tick, and whether the block
--- just started floating (a menu action floats it without a focus event).
+-- Which terminal panes report work in progress, for the host half: a turn
+-- stopped with Esc fires no hook, so a session it thinks is working, in a
+-- pane that has gone quiet, is idle. Written only when it changes.
+local BUSY_FILE = tern.plugin.data .. "/busy.json"
+local busy_written: string? = nil
+
+local function write_busy(cx: WindowCx)
+	local panes: { string } = {}
+	for _, p in cx.session:panes() do
+		if (p.kind == "terminal" or p.kind == "agent") and p.busy ~= nil then
+			table.insert(panes, string.format('"%d":%s', p.pane, if p.busy then "true" else "false"))
+		end
+	end
+	table.sort(panes)
+	local text = "{" .. table.concat(panes, ",") .. "}"
+	if text ~= busy_written then
+		busy_written = text
+		pcall(tern.fs.write, BUSY_FILE, text)
+	end
+end
+
+-- Every 500 ms: whether the block just started floating (a menu action
+-- floats it without a focus event); every fourth tick, the widget's file
+-- and which panes are busy.
 local ticks = 0
 local function poll(cx: WindowCx?)
 	ticks += 1
@@ -396,6 +418,9 @@ local function poll(cx: WindowCx?)
 			local decoded, data = pcall(tern.json.decode, text)
 			view = if decoded and type(data) == "table" then data else nil
 			tern.chrome.refresh()
+		end
+		if cx then
+			write_busy(cx)
 		end
 	end
 	if cx then

@@ -235,6 +235,28 @@ local function doing_of(event: string, input: { [string]: any }): string?
 	return nil
 end
 
+-- The panes the window half last saw as not busy (its busy.json). Only it
+-- can tell; with no file, no pane counts as quiet.
+local BUSY_FILE = tern.plugin.data .. "/busy.json"
+-- How long a working status stands before a quiet pane overrides it: a tool
+-- call can leave the pane quiet for a moment between hooks.
+local QUIET_GRACE_S = 5
+local function quiet_panes(): { [number]: boolean }
+	local quiet: { [number]: boolean } = {}
+	local ok, data = pcall(function()
+		return tern.json.decode(tern.fs.read(BUSY_FILE, 64 * 1024))
+	end)
+	if ok and type(data) == "table" then
+		for k, v in data do
+			local pane = tonumber(k)
+			if pane and v == false then
+				quiet[pane] = true
+			end
+		end
+	end
+	return quiet
+end
+
 -- Every session's latest state, keyed by the pane it runs in; one session
 -- per pane, the newest, since a pane can only run one at a time.
 local function load(): { Session }
@@ -242,6 +264,7 @@ local function load(): { Session }
 	for _, p in tern.pane.list() do
 		panes[p.pane] = p
 	end
+	local quiet = quiet_panes()
 	local now = os.time()
 	local by_pane: { [number]: Session } = {}
 	local out: { Session } = {}
@@ -272,9 +295,14 @@ local function load(): { Session }
 		local cwd = str(input.cwd) or str(start_input.cwd) or (if info then info.cwd else nil) or ""
 		local project = string.match(cwd, "([^/]+)/*$") or "?"
 		local model = start_input.model
+		local status = status_of(event, input)
+		-- A turn stopped with Esc fires no hook: its pane says it's quiet.
+		if status == "working" and pane and quiet[pane] and now - since >= QUIET_GRACE_S then
+			status = "idle"
+		end
 		local session: Session = {
 			id = id,
-			status = status_of(event, input),
+			status = status,
 			event = event,
 			since = since,
 			cwd = cwd,

@@ -43,7 +43,9 @@ Claude Code gives its terminal, else your last prompt.
 
 A session whose Tern pane has closed disappears; one outside Tern is
 dropped a day after its last event. Pressing `Esc` mid-turn fires no hook,
-so that session shows working until its next prompt.
+so a session in a Tern pane shows idle once its pane has gone quiet for 5
+seconds (the window half shares which panes are busy in the plugin's data
+folder as `busy.json`); one outside Tern shows working until its next prompt.
 
 ## History
 
