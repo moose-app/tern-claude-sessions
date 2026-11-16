@@ -107,6 +107,53 @@ local function remember(cx: WindowCx)
 	home = if found and tab then { pane = found.pane, tab = tab } else nil
 end
 
+-- A block floated straight from a split settles in the bottom right
+-- whatever corner the float asked for. Tern's own "Move picture in picture
+-- to …" action moves the focused picture in picture, so a moment after each
+-- float, if it sits in another corner, focus it, run that action and give
+-- focus back.
+local CORNER_ACTION: { [string]: string } = {
+	tl = "pip_corner:top_left",
+	tr = "pip_corner:top_right",
+	bl = "pip_corner:bottom_left",
+	br = "pip_corner:bottom_right",
+}
+
+local function corner_of(cx: WindowCx, pane: number): Corner?
+	local tab = cx.session:tab_of(pane)
+	local layout = if tab then cx.session:layout(tab) else nil
+	for _, f in (if layout then layout.floats else {}) do
+		if f.pane == pane then
+			return f.corner
+		end
+	end
+	return nil
+end
+
+local function keep_corner(pane: number, c: Corner, tries: number)
+	tern.timer(80, function(cx: WindowCx?)
+		if cx == nil then
+			return
+		end
+		local now = corner_of(cx, pane)
+		if now == nil or now == c then
+			return
+		end
+		local back = cx.session:focused()
+		cx.layout:focus(pane)
+		local ok = pcall(function()
+			cx.actions:run(CORNER_ACTION[c])
+		end)
+		if back and back ~= pane then
+			cx.layout:focus(back)
+		end
+		if ok and tries > 1 then
+			-- Check once more: the action may land a frame later.
+			keep_corner(pane, c, tries - 1)
+		end
+	end)
+end
+
 local function float(cx: WindowCx, pane: number, focus: boolean?): (boolean, string?)
 	local c = corner()
 	local tab = cx.session:tab_of(pane)
@@ -118,8 +165,11 @@ local function float(cx: WindowCx, pane: number, focus: boolean?): (boolean, str
 		c,
 		{ focus = focus ~= false, size = size() }
 	)
-	if ok and focus ~= false then
-		cx.layout:focus(pane)
+	if ok then
+		if focus ~= false then
+			cx.layout:focus(pane)
+		end
+		keep_corner(pane, c, 2)
 	end
 	remember(cx)
 	return ok, err
@@ -193,14 +243,31 @@ local function follow(ev: FocusEvent, cx: WindowCx)
 	end
 	moved()
 	local ok, err = cx.layout:float(found.pane, over, c, { focus = false, size = size() })
-	if not ok and err then
+	if ok then
+		keep_corner(found.pane, c, 2)
+	elseif err then
 		cx:toast("error", "Claude Sessions could not follow you to this tab", err)
 	end
+end
+
+-- Whether the block floated at the last look: Tern's own Picture in picture
+-- action (⌃⌘P, the pane menu) floats it in the bottom right whatever corner
+-- was saved, so a block that starts floating is put in its corner.
+local was_floating = false
+
+local function settle(cx: WindowCx)
+	local found = find(cx)
+	local now = found ~= nil and found.floating == true and not found.parked
+	if found and now and not was_floating then
+		keep_corner(found.pane, corner(), 2)
+	end
+	was_floating = now
 end
 
 tern.on("focus", function(ev: FocusEvent, cx: WindowCx)
 	follow(ev, cx)
 	remember(cx)
+	settle(cx)
 end)
 
 -- Closing the tab the block floats in closes it too; in follow mode it opens
@@ -245,11 +312,16 @@ tern.on("pane_closed", function(ev: PaneEvent, _cx: WindowCx)
 	end
 end)
 
--- A drag lets it go in a corner: remember it for the next move.
+-- A drag lets it go in a corner: remember it for the next move. Docking it by
+-- dragging into the split tree makes it a split again, so the next time it
+-- floats, it is put in that corner.
 tern.on("float_moved", function(ev: FloatMovedEvent, cx: WindowCx)
 	local found = find(cx)
-	if found and ev.pane == found.pane and ev.corner then
-		tern.kv.set("corner", ev.corner)
+	if found and ev.pane == found.pane then
+		if ev.corner and not ev.docked then
+			tern.kv.set("corner", ev.corner)
+		end
+		was_floating = ev.docked == nil
 	end
 end)
 
@@ -310,15 +382,24 @@ local WIDGET_FILE = tern.plugin.data .. "/widget.json"
 local raw: string? = nil
 local view: WidgetView? = nil
 
-local function poll()
-	local ok, text = pcall(tern.fs.read, WIDGET_FILE, 64 * 1024)
-	if ok and text ~= raw then
-		raw = text
-		local decoded, data = pcall(tern.json.decode, text)
-		view = if decoded and type(data) == "table" then data else nil
-		tern.chrome.refresh()
+-- Every 500 ms: the widget's file every fourth tick, and whether the block
+-- just started floating (a menu action floats it without a focus event).
+local ticks = 0
+local function poll(cx: WindowCx?)
+	ticks += 1
+	if ticks % 4 == 1 then
+		local ok, text = pcall(tern.fs.read, WIDGET_FILE, 64 * 1024)
+		if ok and text ~= raw then
+			raw = text
+			local decoded, data = pcall(tern.json.decode, text)
+			view = if decoded and type(data) == "table" then data else nil
+			tern.chrome.refresh()
+		end
 	end
-	tern.timer(2000, poll)
+	if cx then
+		settle(cx)
+	end
+	tern.timer(500, poll)
 end
 
 -- The same summary as a segment of the widget bar's Plugin segments widget,
