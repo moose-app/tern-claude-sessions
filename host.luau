@@ -22,8 +22,10 @@ local ROOT = tern.getenv("CLAUDE_TERN_SESSIONS") or (HOME .. "/.claude/tern-sess
 -- A session that left no SessionEnd (a crash, a closed terminal) outside
 -- Tern is dropped after this long without an event.
 local STALE_S = 24 * 3600
--- The widget's view, for the window half.
+-- The widget's view, for the window half's status segment (and its widget,
+-- where this host half has none: Tern 0.9.13 had no host widgets).
 local WIDGET_FILE = tern.plugin.data .. "/widget.json"
+local HOST_WIDGETS = tern.chrome ~= nil and tern.chrome.widget ~= nil
 -- The block's last size in cells, for the window half, and when the window
 -- half last moved it: resizes within MOVE_SETTLE_S of a move are the layout's.
 local SIZE_FILE = tern.plugin.data .. "/size.json"
@@ -438,8 +440,14 @@ local function tick()
 	local shown = view.text .. "\0" .. (view.tone or "") .. "\0" .. (view.title or "")
 	if shown ~= widget_shown then
 		widget_shown = shown
-		-- The window half's widget reads this; this Tern has no host widgets.
-		pcall(tern.fs.write, WIDGET_FILE, tern.json.encode(view))
+		-- The window half's status segment reads this, and its widget does
+		-- where this host half has none. The host widget renders again here.
+		local file: { [string]: any } = table.clone(view)
+		file.host_widget = HOST_WIDGETS
+		pcall(tern.fs.write, WIDGET_FILE, tern.json.encode(file))
+		if HOST_WIDGETS then
+			tern.chrome.refresh()
+		end
 	end
 	for _, state in running do
 		if alive(state) then
@@ -1115,6 +1123,20 @@ tern.block.define("sessions", {
 		end
 	end,
 })
+
+-- The widget renders here, where the sessions are, and reaches every window
+-- attached to this host. Tern builds whose host half has no widgets get it
+-- from the window half instead, through WIDGET_FILE.
+if HOST_WIDGETS then
+	tern.chrome.widget("sessions", {
+		name = "Claude sessions",
+		description = "How many Claude Code sessions are blocked or working; click to show them",
+		icon = "sparkle",
+		render = function(_pane: StatusPaneInfo?): WidgetView?
+			return widget_view()
+		end,
+	})
+end
 
 load_cache()
 reload()

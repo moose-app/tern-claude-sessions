@@ -23,12 +23,14 @@ running or the prompt it is waiting on.
   than the block squeezes it there without changing the size it comes back
   to. **Toggle Claude sessions following tabs** in the palette turns it off
   or on (on by default).
-- **Status segment**: the widget bar's Plugin segments widget shows "1
-  blocked · 2 working" whichever pane has focus; clicking it shows the block.
-  Where Tern has plugin widgets, a **Claude sessions** widget (palette › Edit
-  widgets…) shows the same with every session in its tooltip. The host half
-  writes the summary to the plugin's data folder and the window half reads
-  it, so it counts the sessions on the machine the window runs on.
+- **Claude sessions widget**: place it in the widget bar (palette › Edit
+  widgets…) to see "1 blocked · 2 working", every session in its tooltip;
+  clicking it shows the block. It renders on the host, so every window
+  attached to that host shows its sessions. On a Tern whose host half has no
+  widgets (0.9.13), the window half renders it from what the host writes to
+  the plugin's data folder.
+- **Status segment**: the widget bar's Plugin segments widget shows the same
+  counts whichever pane has focus.
 
 The states come from Claude Code hooks: `hook.sh` records each session's
 latest event, and the `$TERN_PANE` it runs in, under

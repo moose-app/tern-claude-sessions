@@ -377,12 +377,34 @@ tern.command({
 
 tern.bind("alt+shift+cmd+c", "plugin.claude-sessions.open")
 
--- The widget bar's button: the host half writes what it shows whenever the
--- counts change; this half reads it every two seconds. Place it with
--- palette › Edit widgets….
+-- The widget bar's button (place it with palette › Edit widgets…) renders
+-- in the host half, which refreshes it when the counts change. The host also
+-- writes what it shows to WIDGET_FILE, read here every two seconds for the
+-- status segment, and for a widget of this half's where the host half has
+-- none (Tern 0.9.13): a window half's widget of the same id would win over
+-- the host's, so this half offers one only then.
 local WIDGET_FILE = tern.plugin.data .. "/widget.json"
 local raw: string? = nil
 local view: WidgetView? = nil
+local window_widget = false
+
+local function offer_widget(host_has_one: boolean)
+	local want = not host_has_one and tern.chrome.widget ~= nil
+	if want == window_widget then
+		return
+	end
+	window_widget = want
+	tern.chrome.widget("sessions", if want
+		then {
+			name = "Claude sessions",
+			description = "How many Claude Code sessions are blocked or working; click to show them",
+			icon = "sparkle",
+			render = function(_pane: StatusPaneInfo?): WidgetView?
+				return view
+			end,
+		}
+		else nil)
+end
 
 -- Which terminal panes report work in progress, for the host half: a turn
 -- stopped with Esc fires no hook, so a session it thinks is working, in a
@@ -416,7 +438,13 @@ local function poll(cx: WindowCx?)
 		if ok and text ~= raw then
 			raw = text
 			local decoded, data = pcall(tern.json.decode, text)
-			view = if decoded and type(data) == "table" then data else nil
+			if decoded and type(data) == "table" then
+				offer_widget(data.host_widget == true)
+				data.host_widget = nil
+				view = data
+			else
+				view = nil
+			end
 			tern.chrome.refresh()
 		end
 		if cx then
@@ -438,16 +466,5 @@ tern.chrome.status(function(_pane: StatusPaneInfo): { StatusSegment }?
 	end
 	return { { text = v.text, icon = "sparkle", tone = v.tone, command = v.command } }
 end)
-
-if tern.chrome.widget then
-	tern.chrome.widget("sessions", {
-		name = "Claude sessions",
-		description = "How many Claude Code sessions are blocked or working; click to show them",
-		icon = "sparkle",
-		render = function(_pane: StatusPaneInfo?): WidgetView?
-			return view
-		end,
-	})
-end
 
 poll()
