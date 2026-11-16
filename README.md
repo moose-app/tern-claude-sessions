@@ -9,6 +9,12 @@ sessions show the most recently updated first. Under the table, a card shows
 the selected session's directory, what you last asked, and the tool it is
 running or the prompt it is waiting on.
 
+Narrower than 72 columns, as a floating block usually is, the view is
+compact so nothing moves as statuses change: the counts share a line with
+the Active and History tabs (◆ blocked, ● working, ○ idle), and the
+sessions are a list of a fixed height that scrolls itself, one mark, name
+and time per row. Under 20 rows the card is left out.
+
 - `↑`/`↓` (or `k`/`j`), `Home`/`End` move.
 - `Enter` (or `o`, or a double click) focuses the session's pane.
 - `r` reads the session files again (the block also does so every 2 seconds).
@@ -22,7 +28,10 @@ running or the prompt it is waiting on.
   holding that corner, so it sits in the tab's own corner; a pane smaller
   than the block squeezes it there without changing the size it comes back
   to. **Toggle Claude sessions following tabs** in the palette turns it off
-  or on (on by default).
+  or on (on by default). Closing the tab it floats in opens it again in the
+  tab you land on; it shows as a split for a moment first. Closing the block
+  itself, or parking it, keeps it closed. When Tern's own **Picture in
+  picture** (⌃⌘P) floats it, it moves to that corner too.
 - **Claude sessions widget**: place it in the widget bar (palette › Edit
   widgets…) to see "1 blocked · 2 working", every session in its tooltip;
   clicking it shows the block. It renders on the host, so every window
@@ -108,7 +117,8 @@ and add it to `~/.claude/settings.json`, merging with any `hooks` you have:
 }
 ```
 
-Sessions already running pick the hooks up when they restart. Set
+Claude Code reads hook changes as it runs, so sessions already open show up
+at their next event (a prompt or a tool call); no restart is needed. Set
 `CLAUDE_TERN_SESSIONS` in both Claude Code's and Tern's environment to keep
 the files somewhere else.
 
