@@ -55,6 +55,8 @@ type Session = {
 	status: Status,
 	event: string,
 	since: number,
+	-- When its current turn started (its last prompt), for a steady order.
+	started: number,
 	cwd: string,
 	project: string,
 	title: string,
@@ -292,6 +294,10 @@ local function load(): { Session }
 		local start_input = if start and type(start.input) == "table" then start.input else {}
 		local asked = record(dir, "prompt.json")
 		local prompt = if asked and type(asked.input) == "table" then str(asked.input.prompt) else nil
+		-- When this turn started: the prompt's time, else the session's start.
+		local started = (if asked then tonumber(asked.ts) else nil)
+			or (if start then tonumber(start.ts) else nil)
+			or since
 		local cwd = str(input.cwd) or str(start_input.cwd) or (if info then info.cwd else nil) or ""
 		local project = string.match(cwd, "([^/]+)/*$") or "?"
 		local model = start_input.model
@@ -305,6 +311,7 @@ local function load(): { Session }
 			status = status,
 			event = event,
 			since = since,
+			started = started,
 			cwd = cwd,
 			project = project,
 			title = topic(if info then info.title else nil)
@@ -328,13 +335,19 @@ local function load(): { Session }
 	for _, s in by_pane do
 		table.insert(out, s)
 	end
-	-- Blocked first, then working, then idle; within each, the most recently
-	-- updated first.
+	-- Blocked first, then working, then idle. A working session's events
+	-- come every few seconds (each tool call), so working sessions keep the
+	-- order their turns started in, newest first, and only change places when
+	-- a turn starts. Blocked and idle sessions change rarely: the most recent
+	-- first.
+	local function key(s: Session): number
+		return if s.status == "working" then s.started else s.since
+	end
 	table.sort(out, function(a, b)
 		if a.status ~= b.status then
 			return RANK[a.status] < RANK[b.status]
-		elseif a.since ~= b.since then
-			return a.since > b.since
+		elseif key(a) ~= key(b) then
+			return key(a) > key(b)
 		end
 		-- Same second: by id, so equal rows don't swap between reads.
 		return a.id < b.id

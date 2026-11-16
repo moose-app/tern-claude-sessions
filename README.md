@@ -3,10 +3,11 @@
 A block listing every Claude Code session on this machine and whether it
 is **blocked** (waiting on a permission prompt or a question), **working**
 or **idle**, with how long it has been so. Blocked sessions come first,
-then working, then idle, each with the most recently updated first. Under
-the table, a card
-shows the selected session's directory, what you last asked, and the tool
-it is running or the prompt it is waiting on.
+then working, then idle. Working sessions keep the order their turns started
+in, newest first, so they don't swap at every tool call; blocked and idle
+sessions show the most recently updated first. Under the table, a card shows
+the selected session's directory, what you last asked, and the tool it is
+running or the prompt it is waiting on.
 
 - `↑`/`↓` (or `k`/`j`), `Home`/`End` move.
 - `Enter` (or `o`, or a double click) focuses the session's pane.
