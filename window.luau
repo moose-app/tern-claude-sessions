@@ -72,28 +72,22 @@ local function find(cx: WindowCx): PaneInfo?
 	return nil
 end
 
-local function float(cx: WindowCx, pane: number)
-	local c = corner()
-	local tab = cx.session:tab_of(pane)
-	local layout = if tab then cx.session:layout(tab) else nil
-	moved()
-	cx.layout:float(pane, if layout then corner_leaf(layout.root, c) else nil, c, { focus = true, size = size() })
-	cx.layout:focus(pane)
-end
-
 -- The tiled pane holding corner `c` of a tab: a float over it sits in the
 -- tab's own corner, and it is clamped to that pane, not to whichever column
 -- had focus. At a side-by-side split, a right corner takes the right part;
--- at a stacked one, a bottom corner takes the lower part.
-local function corner_leaf(tree: TabTree?, c: Corner): number?
+-- at a stacked one, a bottom corner takes the lower part. `skip` (the block
+-- itself, while it is still a split) is never the answer: a block can't
+-- float over itself, so its sibling takes the corner instead.
+local function corner_leaf(tree: TabTree?, c: Corner, skip: number?): number?
 	if tree == nil then
 		return nil
 	elseif tree.pane then
-		return tree.pane
+		return if tree.pane == skip then nil else tree.pane
 	end
 	local second = if tree.split == "right" then (c == "tr" or c == "br") else (c == "bl" or c == "br")
-	local child = if second then tree[2] else tree[1]
-	return corner_leaf(child or tree[1], c)
+	local near = if second then tree[2] else tree[1]
+	local far = if second then tree[1] else tree[2]
+	return corner_leaf(near, c, skip) or corner_leaf(far, c, skip)
 end
 
 -- When this half last moved the block, so the host half can tell a clamp
@@ -101,6 +95,80 @@ end
 local MOVED_FILE = tern.plugin.data .. "/moved.json"
 local function moved()
 	pcall(tern.fs.write, MOVED_FILE, tern.json.encode({ at = os.time() }))
+end
+
+-- Where the floating block was last seen: closing that tab takes it along,
+-- and `rescue` opens it again in the tab you land on.
+local home: { pane: number, tab: number }? = nil
+
+local function remember(cx: WindowCx)
+	local found = find(cx)
+	local tab = if found and found.floating and not found.parked then cx.session:tab_of(found.pane) else nil
+	home = if found and tab then { pane = found.pane, tab = tab } else nil
+end
+
+local function float(cx: WindowCx, pane: number, focus: boolean?): (boolean, string?)
+	local c = corner()
+	local tab = cx.session:tab_of(pane)
+	local layout = if tab then cx.session:layout(tab) else nil
+	moved()
+	local ok, err = cx.layout:float(
+		pane,
+		if layout then corner_leaf(layout.root, c, pane) else nil,
+		c,
+		{ focus = focus ~= false, size = size() }
+	)
+	if ok and focus ~= false then
+		cx.layout:focus(pane)
+	end
+	remember(cx)
+	return ok, err
+end
+
+-- Floats a block that was just opened while Tern closes a tab: right then,
+-- its new tab's layout isn't settled and the float is refused, so try on
+-- later ticks until it floats. Short ticks keep the split it opens as on
+-- screen briefly; after the last try (about a second) it stays a split.
+local FLOAT_TRIES = 30
+local FLOAT_TICK_MS = 30
+local function float_soon(pane: number, tries: number)
+	tern.timer(FLOAT_TICK_MS, function(cx: WindowCx?)
+		if cx == nil then
+			return
+		end
+		local info = cx.session:pane(pane)
+		if info == nil or info.floating then
+			remember(cx)
+			return
+		end
+		local ok, err = float(cx, pane, false)
+		if ok then
+			return
+		elseif tries > 1 then
+			float_soon(pane, tries - 1)
+		else
+			cx:toast("error", "Claude Sessions reopened, but could not float", err)
+		end
+	end)
+end
+
+-- Opens a new block beside the focused pane and floats it: at once when you
+-- open it, in a moment when it reopens after its tab closed. Nil when the
+-- host half isn't loaded.
+local function open_new(cx: WindowCx, focus: boolean): number?
+	local pane = cx:new_block(KIND, nil, "beside", { focus = focus })
+	if pane == nil then
+		return nil
+	end
+	if focus then
+		local ok, err = float(cx, pane, true)
+		if not ok then
+			cx:toast("error", "Claude Sessions opened, but could not float", err)
+		end
+	else
+		float_soon(pane, FLOAT_TRIES)
+	end
+	return pane
 end
 
 -- Moves a floating block to the tab you are in, still floating: one float
@@ -130,7 +198,52 @@ local function follow(ev: FocusEvent, cx: WindowCx)
 	end
 end
 
-tern.on("focus", follow)
+tern.on("focus", function(ev: FocusEvent, cx: WindowCx)
+	follow(ev, cx)
+	remember(cx)
+end)
+
+-- Closing the tab the block floats in closes it too; in follow mode it opens
+-- again, floating in the tab you land on, without taking focus. Closing the
+-- block itself (its tab stays) puts it away for good, as before.
+local function rescue(cx: WindowCx)
+	local was = home
+	home = nil
+	if was == nil or not following() or find(cx) ~= nil then
+		return
+	end
+	if cx.session:layout(was.tab) ~= nil then
+		-- Its tab is still here: the block was closed on purpose.
+		return
+	end
+	if cx.session:focused() == nil then
+		-- No tab left to land on (the session ended): leave it closed.
+		return
+	end
+	open_new(cx, false)
+end
+
+-- A reload need not emit window_start; the first focus event fills it in then.
+tern.on("window_start", remember)
+
+tern.on("tab_closed", function(ev: TabEvent, cx: WindowCx)
+	if home and home.tab == ev.tab then
+		rescue(cx)
+	end
+end)
+
+-- The block's own pane closing may come before its tab's `tab_closed`, while
+-- the tab still shows in the layout: decide a moment later, when it has gone
+-- or not.
+tern.on("pane_closed", function(ev: PaneEvent, _cx: WindowCx)
+	if home and home.pane == ev.pane then
+		tern.timer(250, function(cx: WindowCx?)
+			if cx and home and home.pane == ev.pane then
+				rescue(cx)
+			end
+		end)
+	end
+end)
 
 -- A drag lets it go in a corner: remember it for the next move.
 tern.on("float_moved", function(ev: FloatMovedEvent, cx: WindowCx)
@@ -160,18 +273,16 @@ local function toggle(cx: WindowCx)
 	local here = if focused then cx.session:tab_of(focused) else nil
 	local found = find(cx)
 	if found == nil then
-		local pane = cx:new_block(KIND, nil, "beside", { focus = true })
-		if pane == nil then
+		if open_new(cx, true) == nil then
 			cx:toast("error", "Claude Sessions is not loaded on this host", "Install the plugin where your panes run.")
-			return
 		end
-		float(cx, pane)
 		return
 	end
 	local pane = found.pane
 	if pane == focused then
 		-- In front of you: put it away, still running, for the next toggle.
 		cx.layout:park(pane)
+		home = nil
 	elseif found.parked then
 		cx.layout:unpark(pane)
 		float(cx, pane)
