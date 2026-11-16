@@ -64,8 +64,10 @@ tern.css(
 )
 
 local function find(cx: WindowCx): PaneInfo?
+	-- By block kind alone: a Claude Code session can be titled "Claude
+	-- Sessions…" too, and must never be moved or parked as the panel.
 	for _, pane in cx.session:panes() do
-		if pane.block == KIND or string.sub(pane.title, 1, #"Claude Sessions") == "Claude Sessions" then
+		if pane.block == KIND then
 			return pane
 		end
 	end
