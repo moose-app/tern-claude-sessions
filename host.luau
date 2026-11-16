@@ -300,12 +300,16 @@ local function load(): { Session }
 	for _, s in by_pane do
 		table.insert(out, s)
 	end
-	-- Blocked first, then working, then idle; the longest waiting first.
+	-- Blocked first, then working, then idle; within each, the most recently
+	-- updated first.
 	table.sort(out, function(a, b)
 		if a.status ~= b.status then
 			return RANK[a.status] < RANK[b.status]
+		elseif a.since ~= b.since then
+			return a.since > b.since
 		end
-		return a.since < b.since
+		-- Same second: by id, so equal rows don't swap between reads.
+		return a.id < b.id
 	end)
 	return out
 end
