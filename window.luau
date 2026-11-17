@@ -132,13 +132,103 @@ local function corner_of(cx: WindowCx, pane: number): Corner?
 	return nil
 end
 
-local function keep_corner(pane: number, c: Corner, tries: number)
+-- Hides the block's whole pane while it settles (it opens as a split, then
+-- floats and moves to its corner) and shows it once it is in place, as CSS
+-- `visibility` does. The pane is the one holding this block's surface; a
+-- `.tn-pane` rule reaches its frame, header and shadow too. The stylesheet
+-- is replaced, not toggled, and a timer always shows the block again.
+local SHOW_AFTER_MS = 1500
+local hidden_until = 0
+
+local function hide(on: boolean)
+	tern.css(
+		"settling",
+		if on
+			then [[
+.tn-pane:has([data-surface="plugin.claude-sessions.sessions"]) {
+	visibility: hidden;
+}
+]]
+			else ""
+	)
+end
+
+-- Each hide starts a settle with its own number; only the wait that settle
+-- started shows the block again, so another check landing meanwhile (a
+-- focus event, the half-second tick) can't show it early.
+local settling = 0
+
+local function hide_while_settling(): number
+	settling += 1
+	local mine = settling
+	hidden_until = tern.now() + SHOW_AFTER_MS
+	hide(true)
+	tern.timer(SHOW_AFTER_MS + 50, function()
+		if settling == mine and tern.now() >= hidden_until then
+			hidden_until = 0
+			hide(false)
+		end
+	end)
+	return mine
+end
+
+-- Shows the block, when `mine` is the settle in progress (nil: any).
+local function show_settled(mine: number?)
+	if hidden_until > 0 and (mine == nil or mine == settling) then
+		hidden_until = 0
+		hide(false)
+	end
+end
+
+-- Shows the block once it has its resting size and has stopped moving:
+-- after it floats, Tern first gives it a larger size, then the one asked
+-- for, and flies it to its corner meanwhile; the view changes layout as it
+-- narrows. Its cells reach the resting size before the flight ends, so a
+-- matching size alone is not enough. The window half can't read a pane's
+-- size, so the host half records every resize in SHAPE_FILE.
+--
+-- It shows after the size has held for SETTLE_MS (the flight takes about
+-- 250 ms), whether or not it matches the size asked for (a smaller pane
+-- squeezes it), and by SHOW_AFTER_MS at the latest.
+local SHAPE_FILE = tern.plugin.data .. "/shape.json"
+local TICK_MS = 40
+local SETTLE_MS = 320
+
+local function show_when_steady(mine: number, pane: number, last: string?, still: number, waited: number)
+	tern.timer(TICK_MS, function(cx: WindowCx?)
+		if mine ~= settling then
+			-- A newer settle took over.
+			return
+		end
+		if cx == nil or cx.session:pane(pane) == nil or waited >= SHOW_AFTER_MS then
+			show_settled(mine)
+			return
+		end
+		local ok, text = pcall(tern.fs.read, SHAPE_FILE, 4096)
+		local now = if ok then text else nil
+		still = if now == last then still + TICK_MS else 0
+		if still >= SETTLE_MS then
+			show_settled(mine)
+		else
+			show_when_steady(mine, pane, now, still, waited + TICK_MS)
+		end
+	end)
+end
+
+-- Puts a floating block in corner `c`. `mine`, the settle it belongs to,
+-- shows the block when it rests; without one (a block already on screen)
+-- there is nothing to show.
+local function keep_corner(pane: number, c: Corner, tries: number, mine: number?)
 	tern.timer(80, function(cx: WindowCx?)
 		if cx == nil then
+			show_settled(mine)
 			return
 		end
 		local now = corner_of(cx, pane)
-		if now == nil or now == c then
+		if now == nil or now == c or tries < 1 then
+			if mine and mine == settling and hidden_until > 0 then
+				show_when_steady(mine, pane, nil, 0, 0)
+			end
 			return
 		end
 		local back = cx.session:focused()
@@ -149,10 +239,9 @@ local function keep_corner(pane: number, c: Corner, tries: number)
 		if back and back ~= pane then
 			cx.layout:focus(back)
 		end
-		if ok and tries > 1 then
-			-- Check once more: the action may land a frame later.
-			keep_corner(pane, c, tries - 1)
-		end
+		-- Check again: the action may land a frame later. The last check shows
+		-- the block whether or not it moved.
+		keep_corner(pane, c, if ok then tries - 1 else 0, mine)
 	end)
 end
 
@@ -171,7 +260,8 @@ local function float(cx: WindowCx, pane: number, focus: boolean?): (boolean, str
 		if focus ~= false then
 			cx.layout:focus(pane)
 		end
-		keep_corner(pane, c, 2)
+		-- A block hidden while it settles is shown once it rests in its corner.
+		keep_corner(pane, c, 2, if hidden_until > 0 then settling else nil)
 	end
 	remember(cx)
 	return ok, err
@@ -199,6 +289,7 @@ local function float_soon(pane: number, tries: number)
 		elseif tries > 1 then
 			float_soon(pane, tries - 1)
 		else
+			show_settled()
 			cx:toast("error", "Claude Sessions reopened, but could not float", err)
 		end
 	end)
@@ -208,8 +299,13 @@ end
 -- open it, in a moment when it reopens after its tab closed. Nil when the
 -- host half isn't loaded.
 local function open_new(cx: WindowCx, focus: boolean): number?
+	if not focus then
+		-- Installed before the block opens, so its first frame is hidden too.
+		hide_while_settling()
+	end
 	local pane = cx:new_block(KIND, nil, "beside", { focus = focus })
 	if pane == nil then
+		show_settled()
 		return nil
 	end
 	if focus then
@@ -218,6 +314,8 @@ local function open_new(cx: WindowCx, focus: boolean): number?
 			cx:toast("error", "Claude Sessions opened, but could not float", err)
 		end
 	else
+		-- Reopening after its tab closed: it shows as a split first, so keep
+		-- it out of sight until it floats in its corner.
 		float_soon(pane, FLOAT_TRIES)
 	end
 	return pane
@@ -265,6 +363,34 @@ local function settle(cx: WindowCx)
 	end
 	was_floating = now
 end
+
+-- Tern's own Picture in picture (⌃⌘P, the pane menu) floats the focused
+-- pane in the bottom right at a size of its own, then the block settles. Run
+-- first: when it is this block's split about to float, hide it, let the
+-- built-in float it, then put it in its corner and show it when it rests.
+-- Every other pane, and a block already floating (⌃⌘P docks it), is left
+-- to the built-in alone.
+pcall(tern.override, "pip", function(cx: WindowCx): boolean?
+	local found = find(cx)
+	if found == nil or found.pane ~= cx.session:focused() or found.floating or found.parked then
+		return nil
+	end
+	local mine = hide_while_settling()
+	local pane = found.pane
+	-- Marked floating now, so the half-second check doesn't start a second
+	-- corner fix of its own (which would show the block without waiting).
+	was_floating = true
+	tern.timer(0, function(after: WindowCx?)
+		local info = if after then after.session:pane(pane) else nil
+		if info and info.floating then
+			keep_corner(pane, corner(), 2, mine)
+		else
+			was_floating = false
+			show_settled(mine)
+		end
+	end)
+	return nil
+end)
 
 tern.on("focus", function(ev: FocusEvent, cx: WindowCx)
 	follow(ev, cx)

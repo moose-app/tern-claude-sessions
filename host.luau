@@ -31,6 +31,8 @@ local HOST_WIDGETS = tern.chrome ~= nil and tern.chrome.widget ~= nil
 local SIZE_FILE = tern.plugin.data .. "/size.json"
 local MOVED_FILE = tern.plugin.data .. "/moved.json"
 local MOVE_SETTLE_S = 2
+-- The block's size at every resize, for the window half to wait on.
+local SHAPE_FILE = tern.plugin.data .. "/shape.json"
 -- History: how many sessions it shows at first and each `m` adds, the
 -- script that reads transcripts, and what it read last, by modified time.
 local PAGE = 25
@@ -1017,6 +1019,9 @@ tern.block.define("sessions", {
 	-- layout fitting it into its new pane (a narrow column squeezes it), not
 	-- yours, so it doesn't replace the size you chose.
 	resize = function(_state: State, cols: number, rows: number, _cx: BlockCx)
+		-- Every resize, moves included: the window half waits on this to stop
+		-- changing before showing a block it hid while it settled.
+		pcall(tern.fs.write, SHAPE_FILE, tern.json.encode({ cols = cols, rows = rows, at = tern.now() }))
 		local ok, data = pcall(function()
 			return tern.json.decode(tern.fs.read(MOVED_FILE, 4096))
 		end)

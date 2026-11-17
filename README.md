@@ -29,9 +29,11 @@ and time per row. Under 20 rows the card is left out.
   than the block squeezes it there without changing the size it comes back
   to. **Toggle Claude sessions following tabs** in the palette turns it off
   or on (on by default). Closing the tab it floats in opens it again in the
-  tab you land on; it shows as a split for a moment first. Closing the block
-  itself, or parking it, keeps it closed. When Tern's own **Picture in
-  picture** (⌃⌘P) floats it, it moves to that corner too.
+  tab you land on. Closing the block itself, or parking it, keeps it closed.
+  When Tern's own **Picture in picture** (⌃⌘P) floats it, it moves to that
+  corner too. In both cases the block stays hidden while Tern opens, sizes
+  and moves it, and shows once it rests in its corner, about half a second
+  later.
 - **Claude sessions widget**: place it in the widget bar (palette › Edit
   widgets…) to see "1 blocked · 2 working", every session in its tooltip;
   clicking it shows the block. It renders on the host, so every window
