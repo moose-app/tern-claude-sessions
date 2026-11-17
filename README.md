@@ -76,7 +76,10 @@ row's last prompt shows under the list.
 
 - `Enter` (or `o`, or a double click) resumes the session in a new tab in
   its folder: `claude --resume <id>` in a login shell that stays when Claude
-  exits. A session already running in a pane gets that pane instead.
+  exits. A session already running in a pane gets that pane instead. The
+  block then switches to Active, where the session shows selected once
+  Claude starts; if it can't resume (its folder is gone), it stays on
+  History.
 - `m` shows 25 more; `r` reads again; `Tab` (or `1`) goes back to Active.
 
 `history.sh` reads the transcripts in `~/.claude/projects`: it lists the

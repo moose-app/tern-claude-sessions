@@ -99,6 +99,9 @@ type State = {
 	hcursor: string?,
 	-- The window key of the last event, so a resumed session's tab opens there.
 	window: string?,
+	-- A session resumed from History, to select in Active once it shows up
+	-- there (its first hook event comes a moment after its tab opens).
+	pending: string?,
 }
 
 -- A pane ID survives Restart; the state object identifies this block run.
@@ -400,6 +403,15 @@ end
 
 local function sync(state: State)
 	state.sessions = latest
+	if state.pending then
+		for _, s in state.sessions do
+			if s.id == state.pending then
+				state.cursor = s.id
+				state.pending = nil
+				break
+			end
+		end
+	end
 	if index_of(state) == 0 then
 		state.cursor = if state.sessions[1] then state.sessions[1].id else nil
 	end
@@ -694,18 +706,19 @@ end
 
 -- Opens a new tab in the session's folder running `claude --resume`; a
 -- session already running in a pane gets that pane instead, since two
--- processes would write one transcript.
-local function resume(state: State, h: Hist, cx: BlockCx)
+-- processes would write one transcript. True when it opened or focused the
+-- session, so the block can show it in Active.
+local function resume(state: State, h: Hist, cx: BlockCx): boolean
 	local running_now = live(h.id)
 	if running_now and running_now.pane then
 		focus_pane(running_now.pane, cx)
-		return
+		return true
 	elseif running_now then
 		cx:toast("info", "This session is running outside Tern", tilde(running_now.cwd))
-		return
+		return false
 	elseif not tern.fs.exists(h.cwd) then
 		cx:toast("error", "The session's folder is gone", tilde(h.cwd))
-		return
+		return false
 	end
 	-- A login shell, for the PATH that finds `claude`; it stays when Claude exits.
 	local shell = tern.getenv("SHELL") or "/bin/zsh"
@@ -718,6 +731,7 @@ local function resume(state: State, h: Hist, cx: BlockCx)
 		table.insert(args, a)
 	end
 	run_tern(args, cx, "Could not open a tab for the session")
+	return true
 end
 
 local function show_history(state: State)
@@ -730,8 +744,14 @@ end
 local function activate(state: State, cx: BlockCx)
 	if state.view == "history" then
 		local h = history.flat[hindex_of(state)]
-		if h then
-			resume(state, h, cx)
+		-- Resumed: History has done its part, so show Active, where the session
+		-- appears (selected) once Claude starts. A failure stays on History,
+		-- beside its toast.
+		if h and resume(state, h, cx) then
+			state.view = "active"
+			state.pending = h.id
+			sync(state)
+			cx:save()
 		end
 		return
 	end
@@ -1005,6 +1025,7 @@ tern.block.define("sessions", {
 			cursor = nil,
 			hcursor = nil,
 			window = nil,
+			pending = nil,
 		}
 		running[cx.pane] = state
 		sync(state)
