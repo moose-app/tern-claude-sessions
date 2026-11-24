@@ -66,6 +66,9 @@ type Session = {
 	title: string,
 	model: string?,
 	pane: number?,
+	-- The project it groups under, and where its pane sits (lower first).
+	group: string,
+	pos: number,
 	prompt: string?,
 	-- What it is doing or waiting on: the tool it runs, the notification.
 	doing: string?,
@@ -140,6 +143,16 @@ local MARK: { [Status]: string } = { blocked = "◆", working = "●", idle = "�
 -- the view fits without scrolling (a scrolled view slides as rows change).
 local COMPACT_COLS = 72
 local CARD_ROWS = 20
+
+-- The list's layout, from the store both halves share (the palette's
+-- "Toggle Claude sessions herdr layout" sets it, or the block's `l` key):
+-- "classic", the default, lists every session, blocked first; "herdr" lists
+-- the sessions in open Tern panes by where they are, under a header per
+-- project, as herdr does.
+local function herdr_layout(): boolean
+	local ok, v = pcall(tern.kv.get, "layout")
+	return ok and v == "herdr"
+end
 
 local function retire(state: State)
 	if running[state.cx.pane] == state then
@@ -266,6 +279,34 @@ local function quiet_panes(): { [number]: boolean }
 	return quiet
 end
 
+-- Where each pane sits, as the window half last wrote it (order.json): its
+-- position counting through Tern sessions, their tabs and each tab's panes.
+local ORDER_FILE = tern.plugin.data .. "/order.json"
+local function pane_order(): { [number]: number }
+	local order: { [number]: number } = {}
+	local ok, data = pcall(function()
+		return tern.json.decode(tern.fs.read(ORDER_FILE, 64 * 1024))
+	end)
+	if ok and type(data) == "table" then
+		for k, v in data do
+			local pane, pos = tonumber(k), tonumber(v)
+			if pane and pos then
+				order[pane] = pos
+			end
+		end
+	end
+	return order
+end
+
+-- The project a session groups under: its folder's name, or the repository's
+-- for a worktree in `<repo>/.claude/worktrees/<name>` or `<repo>/.worktrees/<name>`.
+local function group_of(cwd: string): string
+	local root = string.match(cwd, "^(.-)/%.claude/worktrees/[^/]+")
+		or string.match(cwd, "^(.-)/%.worktrees/[^/]+")
+		or cwd
+	return string.match(root, "([^/]+)/*$") or "?"
+end
+
 -- Every session's latest state, keyed by the pane it runs in; one session
 -- per pane, the newest, since a pane can only run one at a time.
 local function load(): { Session }
@@ -273,7 +314,9 @@ local function load(): { Session }
 	for _, p in tern.pane.list() do
 		panes[p.pane] = p
 	end
+	local herdr = herdr_layout()
 	local quiet = quiet_panes()
+	local order = if herdr then pane_order() else {}
 	local now = os.time()
 	local by_pane: { [number]: Session } = {}
 	local out: { Session } = {}
@@ -292,9 +335,11 @@ local function load(): { Session }
 		local since = tonumber(state.ts) or now
 		local pane = tonumber(state.pane)
 		local info = if pane then panes[pane] else nil
-		-- A Tern pane that is gone took its session with it; elsewhere only
-		-- time tells.
-		if (pane and not info) or (not pane and now - since > STALE_S) then
+		-- A Tern pane that is gone took its session with it. Elsewhere only
+		-- time tells, so the classic layout keeps such a session a day; the
+		-- herdr one shows only sessions in open Tern panes, as herdr shows only
+		-- its own panes.
+		if (pane and not info) or (not pane and (herdr or now - since > STALE_S)) then
 			-- A session that ended without SessionEnd (a crash, a closed
 			-- terminal) leaves its folder behind. Once it has been hidden a day,
 			-- remove it. Not sooner: a pane missing from one listing (a daemon
@@ -333,6 +378,8 @@ local function load(): { Session }
 				or project,
 			model = if type(model) == "table" then str(model.display_name) or str(model.id) else str(model),
 			pane = if info then pane else nil,
+			group = group_of(cwd),
+			pos = (if pane then order[pane] else nil) or math.huge,
 			prompt = prompt,
 			doing = doing_of(event, input),
 			reply = if event == "Stop" then str(input.last_assistant_message) else nil,
@@ -349,11 +396,34 @@ local function load(): { Session }
 	for _, s in by_pane do
 		table.insert(out, s)
 	end
-	-- Blocked first, then working, then idle. A working session's events
-	-- come every few seconds (each tool call), so working sessions keep the
-	-- order their turns started in, newest first, and only change places when
-	-- a turn starts. Blocked and idle sessions change rarely: the most recent
-	-- first.
+	if herdr then
+		-- By where the panes are, as herdr orders its agents: one group per
+		-- project, the groups in the order of their first pane, and in a group
+		-- the order of the panes (Tern session, tab, then left to right and
+		-- top to bottom). A status change never moves a row; the ring at its
+		-- end shows it. Panes the window half hasn't placed yet go last, by id.
+		local first: { [string]: number } = {}
+		for _, s in out do
+			first[s.group] = math.min(first[s.group] or math.huge, s.pos)
+		end
+		table.sort(out, function(a, b)
+			if a.group ~= b.group then
+				if first[a.group] ~= first[b.group] then
+					return first[a.group] < first[b.group]
+				end
+				return a.group < b.group
+			elseif a.pos ~= b.pos then
+				return a.pos < b.pos
+			end
+			return (a.pane or 0) < (b.pane or 0)
+		end)
+		return out
+	end
+	-- Classic: blocked first, then working, then idle. A working session's
+	-- events come every few seconds (each tool call), so working sessions
+	-- keep the order their turns started in, newest first, and only change
+	-- places when a turn starts. Blocked and idle sessions change rarely: the
+	-- most recent first.
 	local function key(s: Session): number
 		return if s.status == "working" then s.started else s.since
 	end
@@ -369,11 +439,12 @@ local function load(): { Session }
 	return out
 end
 
--- How long ago `t` was, compactly: `40s`, `12m`, `5h`, `3d`.
+-- How long ago `t` was, compactly: `40s` (`<1m` in the herdr layout), `12m`,
+-- `5h`, `3d`.
 local function age(t: number): string
 	local s = math.max(0, os.time() - t)
 	if s < 60 then
-		return s .. "s"
+		return if herdr_layout() then "<1m" else s .. "s"
 	elseif s < 3600 then
 		return s // 60 .. "m"
 	elseif s < 86400 then
@@ -808,24 +879,59 @@ end
 -- and keeps the selected row in view, so the header and dock never move.
 -- List rows are about a third taller than the pane's cells; the header and
 -- dock take about four cells.
+--
+-- Classic, a status mark, name and time per row. In the herdr layout, laid
+-- out like herdr's agent list: a header row per project (role
+-- `cs.group`, which the window half's sheet draws as a quiet label nobody
+-- can select), then its sessions, each a Claude mark, its title, how long
+-- it has been in its status, and a ring for the status (roles
+-- `cs.blocked`, `cs.working`, `cs.idle`). The keys move between sessions
+-- only, so a header is never selected.
 local LIST_ID = "main.sessions."
 local function list_view(state: State): Node
+	local herdr = herdr_layout()
 	local items: { Item } = {}
+	-- Per list row: its session, or false for a project's header.
+	local rows: { Session | false } = {}
+	local group: string? = nil
 	for _, s in state.sessions do
+		if not herdr then
+			-- Classic: a status mark, the name (strong unless idle), the age.
+			table.insert(items, {
+				label = {
+					ui.span(MARK[s.status] .. "  ", TONE[s.status]),
+					ui.span(s.title, if s.status == "idle" then nil else "strong"),
+				},
+				value = { ui.span(age(s.since), "muted num") },
+			})
+			table.insert(rows, s)
+			continue
+		end
+		if s.group ~= group then
+			group = s.group
+			table.insert(items, { label = { ui.span(s.group, "muted") } })
+			table.insert(rows, false)
+		end
 		table.insert(items, {
-			label = {
-				ui.span(MARK[s.status] .. "  ", TONE[s.status]),
-				ui.span(s.title, if s.status == "idle" then nil else "strong"),
-			},
+			icon = "sparkle",
+			label = { ui.span(s.title) },
 			value = { ui.span(age(s.since), "muted num") },
 		})
+		table.insert(rows, s)
 	end
 	local list = ui.list(items)
 	local kids = list.c or {}
-	for i, s in state.sessions do
+	for i, s in rows do
 		local p: { [string]: any } = kids[i].p or {}
-		p.key = s.id
-		p.title = s.status .. " · " .. tilde(s.cwd)
+		if s then
+			p.key = s.id
+			-- The window half's herdr sheet draws rows with these roles.
+			p.role = if herdr then "cs." .. s.status else nil
+			p.title = s.status .. " · " .. tilde(s.cwd)
+		else
+			p.key = "group-" .. i
+			p.role = "cs.group"
+		end
 		kids[i].p = p
 	end
 	local p: { [string]: any } = list.p or {}
@@ -1005,8 +1111,8 @@ local function dock_view(state: State): Node
 		table.insert(lines, ui.text(ui.span(keys, "dim")))
 	else
 		local keys = if state.cx.cols < COMPACT_COLS
-			then "⇥ history  ⏎ focus  r refresh"
-			else "⇥ history  ↑↓ move  ⏎ focus pane  r refresh"
+			then "⇥ history  ⏎ focus  l layout  r refresh"
+			else "⇥ history  ↑↓ move  ⏎ focus pane  l layout  r refresh"
 		table.insert(lines, ui.text(ui.span(keys, "dim")))
 	end
 	return ui.col({ ui.lines(lines) })
@@ -1118,6 +1224,10 @@ tern.block.define("sessions", {
 			move(state, n)
 		elseif key.name == "enter" or k == "o" then
 			activate(state, cx)
+		elseif k == "l" and state.view == "active" then
+			pcall(tern.kv.set, "layout", if herdr_layout() then "classic" else "herdr")
+			reload()
+			sync(state)
 		elseif k == "r" then
 			if state.view == "history" then
 				load_history()
@@ -1147,8 +1257,11 @@ tern.block.define("sessions", {
 			local id = string.match(ev.item, "([^.]+)$")
 			if state.view == "history" then
 				state.hcursor = id
-			else
+			elseif id and live(id) then
 				state.cursor = id
+			else
+				-- A project's header in the list: nothing to select.
+				return
 			end
 			if ev.ev == "activate" then
 				activate(state, cx)

@@ -15,9 +15,29 @@ the Active and History tabs (◆ blocked, ● working, ○ idle), and the
 sessions are a list of a fixed height that scrolls itself, one mark, name
 and time per row. Under 20 rows the card is left out.
 
+### herdr layout
+
+`l` in the block, or **Toggle Claude sessions herdr layout** in the palette,
+switches between that classic layout (the default) and one like
+[herdr](https://github.com/herdrdev/herdr)'s agent list; the choice is kept
+(`layout` in the plugin's `kv.json`, `"classic"` or `"herdr"`). In the
+herdr layout:
+
+- Only sessions in an open Tern pane show. One outside Tern (its hook ran
+  without `$TERN_PANE`, as in another terminal or in herdr) can't be told
+  running from closed, so it doesn't show; History lists it.
+- Sessions are grouped by project (a worktree in `.claude/worktrees/<name>`
+  or `.worktrees/<name>` under its repository) and ordered by where their
+  panes are: Tern session, tab, then left to right and top to bottom, each
+  project where its first pane is. A status change never moves a row.
+- The compact list has a quiet header per project, and each row is a Claude
+  mark, the session's name, its age (`<1m`, `12m`, `3h`) and a status ring:
+  hollow when idle, turning while it works, filled red when blocked.
+
 - `↑`/`↓` (or `k`/`j`), `Home`/`End` move.
 - `Enter` (or `o`, or a double click) focuses the session's pane.
 - `r` reads the session files again (the block also does so every 2 seconds).
+- `l` switches between the classic and the [herdr layout](#herdr-layout).
 - **Show Claude sessions** in the palette, bound to `alt+shift+cmd+c`, floats
   the block over the top right of whichever tab you are in, bringing it from
   another tab or from where it was parked; run it again while the block has
@@ -56,13 +76,14 @@ Claude Code gives its terminal, else your last prompt.
 | `SessionEnd` | removed |
 
 A session whose Tern pane has closed disappears; one outside Tern is
-dropped a day after its last event. A session that ended without
-`SessionEnd` (a crash, a closed terminal) leaves its folder behind; the
-block removes it once it has been hidden for a day. Pressing `Esc` mid-turn
-fires no hook,
-so a session in a Tern pane shows idle once its pane has gone quiet for 5
-seconds (the window half shares which panes are busy in the plugin's data
-folder as `busy.json`); one outside Tern shows working until its next prompt.
+dropped a day after its last event (at once in the herdr layout). A session
+that ended without `SessionEnd` (a crash, a closed terminal) leaves its
+folder behind; the block removes it once it has been hidden for a day.
+Pressing `Esc` mid-turn fires no hook, so a session in a Tern pane shows
+idle once its pane has gone quiet for 5 seconds; one outside Tern shows
+working until its next prompt. The window half shares which panes are busy,
+and where each pane sits, in the plugin's data folder as `busy.json` and
+`order.json`.
 
 ## History
 

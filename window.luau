@@ -50,6 +50,92 @@ tern.css(
 ]]
 )
 
+-- The narrow list, laid out like herdr's agent list: quiet project headers,
+-- then rounded rows of a Claude mark, the title, the age and a status ring
+-- (hollow when idle, turning while it works, filled red when blocked). The
+-- host half gives the rows these roles. The mark is herdr's Claude Code
+-- icon (LobeHub, MIT).
+tern.css(
+	"herdr-look",
+	[[
+[data-surface="plugin.claude-sessions.sessions"] .sf-list .sf-item {
+	border-radius: 8px;
+	&[data-role='cs.group'] {
+		min-height: 0;
+		padding-top: 12px;
+		padding-bottom: 4px;
+		font-size: 0.92em;
+		background: none;
+		box-shadow: none;
+		pointer-events: none;
+		cursor: default;
+	}
+	&[data-role='cs.group']:first-child {
+		padding-top: 2px;
+	}
+	&:is([data-role='cs.blocked'], [data-role='cs.working'], [data-role='cs.idle']) {
+		gap: 10px;
+		.sf-item-ic {
+			background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23D97757' fill-rule='evenodd' d='M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z'/%3E%3C/svg%3E") center / 16px no-repeat;
+		}
+		.sf-item-ic .ico {
+			display: none;
+		}
+		.sf-item-label {
+			flex: 1 1 auto;
+		}
+		.sf-item-value {
+			display: inline-flex;
+			align-items: center;
+			gap: 12px;
+		}
+		.sf-item-value::after {
+			content: '';
+			flex: none;
+			box-sizing: border-box;
+			width: 10px;
+			height: 10px;
+			border-radius: 50%;
+			border: 1.5px solid var(--t3);
+		}
+	}
+	&[data-role='cs.working'] .sf-item-value::after {
+		width: 12px;
+		height: 12px;
+		border: 2px solid color-mix(in srgb, var(--sf-c-warning, #c98a2b) 25%, transparent);
+		border-top-color: var(--sf-c-warning, #c98a2b);
+		border-right-color: var(--sf-c-warning, #c98a2b);
+		animation: cs-spin 1s linear infinite;
+	}
+	&[data-role='cs.blocked'] .sf-item-value::after {
+		border-color: var(--sf-c-error, #d0493f);
+		background: var(--sf-c-error, #d0493f);
+		animation: cs-pulse 1.6s ease-in-out infinite;
+	}
+	&.sel,
+	&.sel:hover {
+		background-color: var(--l2);
+		box-shadow: none;
+	}
+}
+@keyframes cs-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+@keyframes cs-pulse {
+	50% {
+		opacity: 0.35;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-surface="plugin.claude-sessions.sessions"] .sf-item-value::after {
+		animation: none !important;
+	}
+}
+]]
+)
+
 -- Floats lean in 3D by default; keep them flat rectangles. This applies to
 -- every float in the window, not only this block.
 tern.css(
@@ -468,6 +554,26 @@ tern.command({
 	end,
 })
 
+-- The list's layout, kept in the store both halves read: "classic" (status
+-- first, every session) unless set to "herdr" (Tern panes only, by where they
+-- are, a header per project). The block shows the change at its next read.
+tern.command({
+	id = "layout",
+	title = "Toggle Claude sessions herdr layout",
+	icon = "sparkle",
+	run = function(cx: WindowCx)
+		local herdr = tern.kv.get("layout") ~= "herdr"
+		tern.kv.set("layout", if herdr then "herdr" else "classic")
+		cx:toast(
+			"info",
+			if herdr then "Claude Sessions: herdr layout" else "Claude Sessions: classic layout",
+			if herdr
+				then "Sessions in open Tern panes, by where they are, grouped by project."
+				else "Every session, blocked first, then working, then idle."
+		)
+	end,
+})
+
 local function toggle(cx: WindowCx)
 	local focused = cx.session:focused()
 	local here = if focused then cx.session:tab_of(focused) else nil
@@ -553,6 +659,56 @@ local function write_busy(cx: WindowCx)
 	end
 end
 
+-- Where each pane sits, for the host half to list sessions in that order, as
+-- herdr does: counting through the Tern sessions, each one's tabs in order,
+-- and each tab's panes left to right and top to bottom (its floats after
+-- them). Written only when it changes.
+local ORDER_FILE = tern.plugin.data .. "/order.json"
+local order_written: string? = nil
+
+local function write_order(cx: WindowCx)
+	local session_rank: { [number]: number } = {}
+	for i, s in cx.session:sessions() do
+		session_rank[s.id] = i
+	end
+	local tabs = cx.session:tabs()
+	table.sort(tabs, function(a: TabInfo, b: TabInfo): boolean
+		local ra, rb = session_rank[a.session] or math.huge, session_rank[b.session] or math.huge
+		if ra ~= rb then
+			return ra < rb
+		end
+		return a.position < b.position
+	end)
+	local parts: { string } = {}
+	local function place(pane: number)
+		table.insert(parts, string.format('"%d":%d', pane, #parts + 1))
+	end
+	local function walk(tree: TabTree?)
+		if tree == nil then
+			return
+		elseif tree.pane then
+			place(tree.pane)
+			return
+		end
+		walk(tree[1])
+		walk(tree[2])
+	end
+	for _, tab in tabs do
+		local layout = cx.session:layout(tab.id)
+		if layout then
+			walk(layout.root)
+			for _, f in layout.floats do
+				place(f.pane)
+			end
+		end
+	end
+	local text = "{" .. table.concat(parts, ",") .. "}"
+	if text ~= order_written then
+		order_written = text
+		pcall(tern.fs.write, ORDER_FILE, text)
+	end
+end
+
 -- Every 500 ms: whether the block just started floating (a menu action
 -- floats it without a focus event); every fourth tick, the widget's file
 -- and which panes are busy.
@@ -575,6 +731,7 @@ local function poll(cx: WindowCx?)
 		end
 		if cx then
 			write_busy(cx)
+			pcall(write_order, cx)
 		end
 	end
 	if cx then
