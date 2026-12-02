@@ -87,8 +87,10 @@ and where each pane sits, in the plugin's data folder as `busy.json` and
 
 ## History
 
-`Tab` (or `2`, or the **History** button) shows the 25 most recently used
-saved sessions, grouped by project, the most recently used project first.
+`Tab` (or `2`, or the **History** button) shows the 50 most recently used
+saved Claude Code sessions, grouped by project, the most recently used
+project first. Sessions from Claude's desktop app, which saves its
+transcripts in the same folder, are left out.
 A session in a `.claude/worktrees/<name>` worktree groups under its
 repository, with the worktree's name beside its branch. Each row shows the
 session's name (yours, else Claude's title, else its last prompt), branch
@@ -101,7 +103,7 @@ row's last prompt shows under the list.
   block then switches to Active, where the session shows selected once
   Claude starts; if it can't resume (its folder is gone), it stays on
   History.
-- `m` shows 25 more; `r` reads again; `Tab` (or `1`) goes back to Active.
+- `m` shows 50 more; `r` reads again; `Tab` (or `1`) goes back to Active.
 
 `history.sh` reads the transcripts in `~/.claude/projects`: it lists the
 newest by modified time and greps each for its folder, branch and titles,

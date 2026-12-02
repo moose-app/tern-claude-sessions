@@ -35,7 +35,7 @@ local MOVE_SETTLE_S = 2
 local SHAPE_FILE = tern.plugin.data .. "/shape.json"
 -- History: how many sessions it shows at first and each `m` adds, the
 -- script that reads transcripts, and what it read last, by modified time.
-local PAGE = 25
+local PAGE = 50
 local HISTORY_SH = tern.plugin.dir .. "/history.sh"
 local CACHE_FILE = tern.plugin.data .. "/history-cache.json"
 -- Opening History reads again when the last read is older than this.

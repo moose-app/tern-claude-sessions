@@ -2,7 +2,8 @@
 # Reads Claude Code's saved sessions for the History view, without loading
 # whole transcripts into the plugin.
 #
-#   history.sh list N        the N newest transcripts: "MTIME<tab>PATH" lines
+#   history.sh list N        the N newest Claude Code transcripts (not the
+#                            desktop app's): "MTIME<tab>PATH" lines
 #   history.sh scan FILE...  one JSON object per transcript: its path plus the
 #                            first cwd and gitBranch and the last agentName,
 #                            aiTitle and lastPrompt records
@@ -17,10 +18,18 @@ str='"([^"\\]|\\.)*"'
 
 case $1 in
 list)
-	n=${2:-25}
+	n=${2:-50}
 	set -- "$root"/*/*.jsonl
 	[ -e "$1" ] || exit 0
-	{ stat -f "%m$tab%N" "$@" 2>/dev/null || stat -c "%Y$tab%n" "$@"; } | sort -rn | head -n "$n"
+	# Claude's desktop app saves its sessions here too; only Claude Code's
+	# are wanted. awk reads the desktop ones up to the blank line, then drops
+	# them from the listing. A quoted field can only be a real one: quotes
+	# inside JSON strings are escaped.
+	{
+		grep -l -E '"entrypoint":"claude-desktop' "$@"
+		echo
+		{ stat -f "%m$tab%N" "$@" 2>/dev/null || stat -c "%Y$tab%n" "$@"; } | sort -rn
+	} | awk -F "$tab" 'BEGIN { skip = 1 } skip { if ($0 == "") skip = 0; else desktop[$0] = 1; next } !($2 in desktop)' | head -n "$n"
 	;;
 scan)
 	shift
