@@ -875,10 +875,83 @@ local function counts_view(sessions: { Session }): Node
 	return node
 end
 
+-- The plan's usage, from the file `usage.sh` keeps: a line in the dock, a
+-- mark and percentage per rate limit window that has not reset yet, soonest
+-- reset first, and the time to the first reset. Read at most every 5 s.
+local USAGE_FILE = ROOT .. "/usage.json"
+local USAGE_LABEL: { [string]: string } = { five_hour = "5h", seven_day = "week" }
+local usage_read = -math.huge
+local usage_windows: { { label: string, pct: number, resets_at: number } } = {}
+
+local function usage_label(key: string): string
+	local known = USAGE_LABEL[key]
+	if known then
+		return known
+	end
+	local model = string.match(key, "^seven_day_(.+)$")
+	return if model then "week " .. string.gsub(model, "_", " ") else (string.gsub(key, "_", " "))
+end
+
+local function usage_now(): { { label: string, pct: number, resets_at: number } }
+	if tern.now() - usage_read >= 5000 then
+		usage_read = tern.now()
+		usage_windows = {}
+		local ok, data = pcall(function()
+			return tern.json.decode(tern.fs.read(USAGE_FILE, 16 * 1024))
+		end)
+		if ok and type(data) == "table" and type(data.windows) == "table" then
+			for key, w in data.windows do
+				if type(w) ~= "table" then
+					continue
+				end
+				local pct, resets_at = tonumber(w.used_percentage), tonumber(w.resets_at)
+				if pct and resets_at then
+					table.insert(usage_windows, { label = usage_label(key), pct = pct, resets_at = resets_at })
+				end
+			end
+			table.sort(usage_windows, function(a, b)
+				return a.resets_at < b.resets_at
+			end)
+		end
+	end
+	-- A window that has reset since the file was written is not shown.
+	local now = os.time()
+	local live = {}
+	for _, w in usage_windows do
+		if w.resets_at > now then
+			table.insert(live, w)
+		end
+	end
+	return live
+end
+
+local function usage_view(narrow: boolean): Node?
+	local windows = usage_now()
+	if #windows == 0 then
+		return nil
+	end
+	local spans: { Span | string } = { ui.span("Usage  ", "muted") }
+	for i, w in windows do
+		local tone = if w.pct >= 95 then "error" elseif w.pct >= 80 then "warning" else nil
+		if i > 1 then
+			table.insert(spans, ui.span(if narrow then " " else "  ·  ", "dim"))
+		end
+		table.insert(spans, ui.span(w.label .. " ", "muted"))
+		table.insert(spans, ui.span(string.format("%d%%", math.floor(w.pct)), tone))
+	end
+	local mins = math.max(1, math.floor((windows[1].resets_at - os.time()) / 60 + 0.5))
+	local left = if mins >= 1440
+		then string.format("%dd %dh", mins // 1440, (mins % 1440) // 60)
+		elseif mins >= 60 then string.format("%dh %02dm", mins // 60, mins % 60)
+		else mins .. "m"
+	table.insert(spans, ui.span(if narrow then "  ↻" .. left else "  resets in " .. left, "dim"))
+	return ui.text(spans)
+end
+
 -- The narrow view's sessions: a list of a fixed height that scrolls itself
 -- and keeps the selected row in view, so the header and dock never move.
 -- List rows are about a third taller than the pane's cells; the header and
--- dock take about four cells.
+-- dock take about four cells (five with the usage line).
 --
 -- Classic, a status mark, name and time per row. In the herdr layout, laid
 -- out like herdr's agent list: a header row per project (role
@@ -938,7 +1011,9 @@ local function list_view(state: State): Node
 	p.key = "sessions"
 	p.selected = if state.cursor then LIST_ID .. state.cursor else nil
 	p.empty = { ui.span("No Claude Code sessions yet.", "muted") }
-	p.max = { lines = math.max(3, math.floor((state.cx.rows - 4) * 0.72)) }
+	-- The usage line makes the dock one row taller.
+	local dock = if #usage_now() > 0 then 5 else 4
+	p.max = { lines = math.max(3, math.floor((state.cx.rows - dock) * 0.72)) }
 	list.p = p
 	return list
 end
@@ -1087,6 +1162,10 @@ end
 
 local function dock_view(state: State): Node
 	local lines: { Node } = {}
+	local usage = usage_view(state.cx.cols < COMPACT_COLS)
+	if usage then
+		table.insert(lines, usage)
+	end
 	local warn = if state.view == "history" then history.problem else problem
 	if warn then
 		table.insert(lines, ui.text(ui.span(warn, "warning")))

@@ -709,6 +709,176 @@ local function write_order(cx: WindowCx)
 	end
 end
 
+-- Plan usage alerts. `usage.sh`, the Claude Code status line command, keeps
+-- the rate limit windows of your plan in USAGE_FILE; a toast says so when a
+-- window first reaches each of the thresholds (80, 95 and 100 percent unless
+-- `usage_thresholds` in the plugin's kv.json lists others), once per window:
+-- what has been announced is kept in `usage_alerts` until the window resets.
+local USAGE_FILE = (tern.getenv("CLAUDE_TERN_SESSIONS") or ((tern.getenv("HOME") or "") .. "/.claude/tern-sessions"))
+	.. "/usage.json"
+local DEFAULT_THRESHOLDS = { 80, 95, 100 }
+local WINDOW_NAMES: { [string]: string } = {
+	five_hour = "5-hour",
+	seven_day = "weekly",
+}
+
+type UsageWindow = { key: string, name: string, pct: number, resets_at: number }
+
+local function window_name(key: string): string
+	local known = WINDOW_NAMES[key]
+	if known then
+		return known
+	end
+	local model = string.match(key, "^seven_day_(.+)$")
+	if model then
+		return "weekly " .. string.gsub(model, "_", " ")
+	end
+	return (string.gsub(key, "_", " "))
+end
+
+-- The windows in the file that haven't reset yet, by name.
+local function read_usage(): { UsageWindow }
+	local out: { UsageWindow } = {}
+	local ok, data = pcall(function()
+		return tern.json.decode(tern.fs.read(USAGE_FILE, 16 * 1024))
+	end)
+	if not ok or type(data) ~= "table" or type(data.windows) ~= "table" then
+		return out
+	end
+	local now = os.time()
+	for key, w in data.windows do
+		if type(w) ~= "table" then
+			continue
+		end
+		local pct, resets_at = tonumber(w.used_percentage), tonumber(w.resets_at)
+		-- A window that has reset since the file was written shows its old
+		-- number until the next status line update.
+		if pct and resets_at and resets_at > now then
+			table.insert(out, { key = key, name = window_name(key), pct = pct, resets_at = resets_at })
+		end
+	end
+	table.sort(out, function(a: UsageWindow, b: UsageWindow): boolean
+		return a.resets_at < b.resets_at
+	end)
+	return out
+end
+
+local function thresholds(): { number }
+	local set = tern.kv.get("usage_thresholds")
+	local list: { number } = {}
+	if type(set) == "table" then
+		for _, v in set do
+			if type(v) == "number" and v > 0 then
+				table.insert(list, v)
+			end
+		end
+	end
+	if #list == 0 then
+		list = table.clone(DEFAULT_THRESHOLDS)
+	end
+	table.sort(list)
+	return list
+end
+
+local function in_words(secs: number): string
+	local mins = math.max(1, math.floor(secs / 60 + 0.5))
+	if mins >= 1440 then
+		return string.format("%dd %dh", mins // 1440, (mins % 1440) // 60)
+	elseif mins >= 60 then
+		return string.format("%dh %02dm", mins // 60, mins % 60)
+	end
+	return string.format("%dm", mins)
+end
+
+local function describe(w: UsageWindow): (string, string)
+	return string.format("Claude %s usage at %d%%", w.name, math.floor(w.pct)),
+		"Resets in " .. in_words(w.resets_at - os.time())
+end
+
+local function check_usage(cx: WindowCx)
+	if tern.kv.get("usage_alerts_off") == true then
+		return
+	end
+	local limits = thresholds()
+	local seen = tern.kv.get("usage_alerts")
+	local alerts: { [string]: { resets_at: number, level: number } } = if type(seen) == "table" then seen else {}
+	local changed = false
+	local windows = read_usage()
+	-- Forget the windows the file no longer lists (reset, or gone).
+	local present: { [string]: boolean } = {}
+	for _, w in windows do
+		present[w.key] = true
+	end
+	for key in alerts do
+		if not present[key] then
+			alerts[key] = nil
+			changed = true
+		end
+	end
+	for _, w in windows do
+		local level = 0
+		for _, t in limits do
+			if w.pct >= t then
+				level = t
+			end
+		end
+		local last = alerts[w.key]
+		-- Another reset time, by more than the jitter in how it is reported,
+		-- is a new window: its alerts start over.
+		if last == nil or math.abs(last.resets_at - w.resets_at) > 600 then
+			last = { resets_at = w.resets_at, level = 0 }
+			alerts[w.key] = last
+			changed = true
+		end
+		if level > last.level then
+			last.level = level
+			last.resets_at = w.resets_at
+			changed = true
+			local text, sub = describe(w)
+			cx:toast(if level >= 95 then "error" else "info", text, sub)
+		end
+	end
+	if changed then
+		tern.kv.set("usage_alerts", alerts)
+	end
+end
+
+tern.command({
+	id = "usage",
+	title = "Show Claude plan usage",
+	icon = "sparkle",
+	run = function(cx: WindowCx)
+		local windows = read_usage()
+		if #windows == 0 then
+			cx:toast(
+				"info",
+				"No Claude plan usage yet",
+				"It appears after a Claude Code reply, once usage.sh is the status line command."
+			)
+			return
+		end
+		for _, w in windows do
+			local text, sub = describe(w)
+			cx:toast("info", text, sub)
+		end
+	end,
+})
+
+tern.command({
+	id = "usage-alerts",
+	title = "Toggle Claude plan usage alerts",
+	icon = "sparkle",
+	run = function(cx: WindowCx)
+		local on = tern.kv.get("usage_alerts_off") == true
+		tern.kv.set("usage_alerts_off", if on then nil else true)
+		cx:toast(
+			"info",
+			if on then "Claude plan usage alerts on" else "Claude plan usage alerts off",
+			if on then "You are told when a window reaches 80%, 95% and 100%." else nil
+		)
+	end,
+})
+
 -- Every 500 ms: whether the block just started floating (a menu action
 -- floats it without a focus event); every fourth tick, the widget's file
 -- and which panes are busy.
@@ -733,6 +903,10 @@ local function poll(cx: WindowCx?)
 			write_busy(cx)
 			pcall(write_order, cx)
 		end
+	end
+	-- Every 10 seconds, the plan's usage.
+	if cx and ticks % 20 == 1 then
+		pcall(check_usage, cx)
 	end
 	if cx then
 		settle(cx)

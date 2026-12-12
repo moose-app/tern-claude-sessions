@@ -112,6 +112,28 @@ plugin's data folder (`history-cache.json`) by modified time, so only new or
 changed sessions are read again. History reads when you open it (at most
 every 30 seconds) or press `r`, never in the background.
 
+## Plan usage alerts
+
+A toast tells you when a rate limit window of your Claude.ai plan (the
+5-hour one, the weekly one, and per-model weekly ones where the plan has
+them) first reaches 80%, 95% and 100%, with the time left until it resets.
+Each threshold fires once per window and starts over when the window does.
+
+- The block's footer shows the same windows (`Usage  5h 2%  ·  week 0%  resets
+  in 1h 52m`), yellow from 80% and red from 95%.
+- **Show Claude plan usage** in the palette toasts where each window stands.
+- **Toggle Claude plan usage alerts** turns the alerts off or on.
+- Other thresholds: set `usage_thresholds` in the plugin's `kv.json`, for
+  example `[50, 80, 90, 95]`.
+
+The numbers come from Claude Code's status line, the only place it gives
+them: `usage.sh` is a status line command that keeps the `rate_limits` it
+is handed in `~/.claude/tern-sessions/usage.json` (nothing else of its
+input) and passes the input on to the status line command you had, which
+goes in `~/.claude/tern-sessions/usage-next`. They appear after the first
+reply of a session, so usage shows when Claude Code is in use, and it
+needs a Claude.ai plan (Pro, Max, Team), not an API key.
+
 ## Install
 
 From the root of your clone of this repo, load the folder in place; Tern
@@ -149,6 +171,21 @@ Claude Code reads hook changes as it runs, so sessions already open show up
 at their next event (a prompt or a tool call); no restart is needed. Set
 `CLAUDE_TERN_SESSIONS` in both Claude Code's and Tern's environment to keep
 the files somewhere else.
+
+To get the plan usage alerts, install the status line command too. If you
+already have a status line, keep its command in `usage-next` first:
+
+```sh
+cp usage.sh ~/.claude/hooks/tern-usage.sh
+chmod +x ~/.claude/hooks/tern-usage.sh
+mkdir -p ~/.claude/tern-sessions
+# only if settings.json has a statusLine command that isn't this one yet:
+cmd=$(jq -r '.statusLine.command // empty' ~/.claude/settings.json | grep -v tern-usage.sh)
+[ -n "$cmd" ] && printf '%s\n' "$cmd" > ~/.claude/tern-sessions/usage-next
+```
+
+and set `"statusLine": { "type": "command", "command": "~/.claude/hooks/tern-usage.sh" }`
+in `~/.claude/settings.json`.
 
 For type-checking, `tern plugin types .` writes `tern.d.luau` here; add it
 to `luau-lsp.types.definitionFiles`.
