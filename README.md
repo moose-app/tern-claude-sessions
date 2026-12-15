@@ -123,6 +123,9 @@ Each threshold fires once per window and starts over when the window does.
 
 - The block's footer shows the same windows (`Usage  5h 2%  ·  week 0%  resets
   in 1h 52m`), yellow from 80% and red from 95%.
+- The widget bar's Plugin segments widget shows `5h 2% · week 4%` beside the
+  session counts, yellow from 80% and red from 95%; clicking it toasts where
+  each window stands.
 - **Show Claude plan usage** in the palette toasts where each window stands.
 - **Toggle Claude plan usage alerts** turns the alerts off or on.
 - Other thresholds: set `usage_thresholds` in the plugin's `kv.json`, for
