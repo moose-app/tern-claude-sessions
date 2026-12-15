@@ -902,6 +902,10 @@ local function usage_segment(): StatusSegment?
 	local parts: { string } = {}
 	local top = 0
 	for _, w in windows do
+		-- A number the file shouldn't hold (inf, NaN) would make format throw.
+		if w.pct ~= w.pct or math.abs(w.pct) == math.huge then
+			continue
+		end
 		top = math.max(top, w.pct)
 		local label = SHORT_NAMES[w.key]
 		if label == nil then
@@ -954,12 +958,16 @@ local function poll(cx: WindowCx?)
 	end
 	-- The status segment only re-reads when the bar is refreshed: every 30 seconds.
 	if ticks % 60 == 1 then
-		local seg = usage_segment()
-		local shown = if seg then seg.text .. "|" .. tostring(seg.tone) else ""
-		if shown ~= usage_shown then
-			usage_shown = shown
-			tern.chrome.refresh()
-		end
+		-- Under pcall, like check_usage: an error here must not end the poll
+		-- loop, which reschedules itself below.
+		pcall(function()
+			local seg = usage_segment()
+			local shown = if seg then seg.text .. "|" .. tostring(seg.tone) else ""
+			if shown ~= usage_shown then
+				usage_shown = shown
+				tern.chrome.refresh()
+			end
+		end)
 	end
 	if cx then
 		settle(cx)
@@ -975,8 +983,8 @@ tern.chrome.status(function(_pane: StatusPaneInfo): { StatusSegment }?
 	if v ~= nil then
 		table.insert(segments, { text = v.text, icon = "sparkle", tone = v.tone, command = v.command })
 	end
-	local usage = usage_segment()
-	if usage then
+	local ok, usage = pcall(usage_segment)
+	if ok and usage then
 		table.insert(segments, usage)
 	end
 	return if #segments > 0 then segments else nil
