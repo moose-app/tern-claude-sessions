@@ -890,10 +890,47 @@ tern.command({
 	end,
 })
 
+-- The plan's usage is a segment of its own: "5h 2% · week 4%", yellow from
+-- 80% and red from 95%, and a click shows where each window stands.
+local SHORT_NAMES: { [string]: string } = { five_hour = "5h", seven_day = "week" }
+
+local function usage_segment(): StatusSegment?
+	local windows = read_usage()
+	if #windows == 0 then
+		return nil
+	end
+	local parts: { string } = {}
+	local top = 0
+	for _, w in windows do
+		-- A number the file shouldn't hold (inf, NaN) would make format throw.
+		if w.pct ~= w.pct or math.abs(w.pct) == math.huge then
+			continue
+		end
+		top = math.max(top, w.pct)
+		local label = SHORT_NAMES[w.key]
+		if label == nil then
+			-- Per-model windows (seven_day_opus) would crowd the bar, but
+			-- they still set its colour.
+			continue
+		end
+		table.insert(parts, string.format("%s %d%%", label, math.floor(w.pct)))
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return {
+		text = table.concat(parts, " · "),
+		icon = "sparkle",
+		tone = if top >= 95 then "error" elseif top >= 80 then "warning" else "muted",
+		command = "plugin.claude-sessions.usage",
+	}
+end
+
 -- Every 500 ms: whether the block just started floating (a menu action
 -- floats it without a focus event); every fourth tick, the widget's file
 -- and which panes are busy.
 local ticks = 0
+local usage_shown = ""
 local function poll(cx: WindowCx?)
 	ticks += 1
 	if ticks % 4 == 1 then
@@ -919,6 +956,19 @@ local function poll(cx: WindowCx?)
 	if cx and ticks % 20 == 1 then
 		pcall(check_usage, cx)
 	end
+	-- The status segment only re-reads when the bar is refreshed: every 30 seconds.
+	if ticks % 60 == 1 then
+		-- Under pcall, like check_usage: an error here must not end the poll
+		-- loop, which reschedules itself below.
+		pcall(function()
+			local seg = usage_segment()
+			local shown = if seg then seg.text .. "|" .. tostring(seg.tone) else ""
+			if shown ~= usage_shown then
+				usage_shown = shown
+				tern.chrome.refresh()
+			end
+		end)
+	end
 	if cx then
 		settle(cx)
 	end
@@ -928,11 +978,16 @@ end
 -- The same summary as a segment of the widget bar's Plugin segments widget,
 -- whichever pane has focus: Tern builds without plugin widgets have these.
 tern.chrome.status(function(_pane: StatusPaneInfo): { StatusSegment }?
+	local segments: { StatusSegment } = {}
 	local v = view
-	if v == nil then
-		return nil
+	if v ~= nil then
+		table.insert(segments, { text = v.text, icon = "sparkle", tone = v.tone, command = v.command })
 	end
-	return { { text = v.text, icon = "sparkle", tone = v.tone, command = v.command } }
+	local ok, usage = pcall(usage_segment)
+	if ok and usage then
+		table.insert(segments, usage)
+	end
+	return if #segments > 0 then segments else nil
 end)
 
 poll()
