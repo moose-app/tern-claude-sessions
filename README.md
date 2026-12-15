@@ -119,6 +119,8 @@ A toast tells you when a rate limit window of your Claude.ai plan (the
 them) first reaches 80%, 95% and 100%, with the time left until it resets.
 Each threshold fires once per window and starts over when the window does.
 
+![The block with the plan usage line](docs/usage-panel.png)
+
 - The block's footer shows the same windows (`Usage  5h 2%  ·  week 0%  resets
   in 1h 52m`), yellow from 80% and red from 95%.
 - **Show Claude plan usage** in the palette toasts where each window stands.

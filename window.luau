@@ -714,8 +714,15 @@ end
 -- window first reaches each of the thresholds (80, 95 and 100 percent unless
 -- `usage_thresholds` in the plugin's kv.json lists others), once per window:
 -- what has been announced is kept in `usage_alerts` until the window resets.
-local USAGE_FILE = (tern.getenv("CLAUDE_TERN_SESSIONS") or ((tern.getenv("HOME") or "") .. "/.claude/tern-sessions"))
-	.. "/usage.json"
+-- getenv is guarded: this half's API isn't known to have it, and a throw at
+-- load would take every window feature down with it.
+local function env(name: string): string?
+	local ok, value = pcall(function()
+		return tern.getenv(name)
+	end)
+	return if ok and type(value) == "string" then value else nil
+end
+local USAGE_FILE = (env("CLAUDE_TERN_SESSIONS") or ((env("HOME") or "") .. "/.claude/tern-sessions")) .. "/usage.json"
 local DEFAULT_THRESHOLDS = { 80, 95, 100 }
 local WINDOW_NAMES: { [string]: string } = {
 	five_hour = "5-hour",
@@ -796,21 +803,23 @@ local function describe(w: UsageWindow): (string, string)
 end
 
 local function check_usage(cx: WindowCx)
-	if tern.kv.get("usage_alerts_off") == true then
-		return
-	end
+	-- While muted the levels are still kept, so turning the alerts back on
+	-- doesn't announce thresholds that were crossed in the meantime.
+	local muted = tern.kv.get("usage_alerts_off") == true
 	local limits = thresholds()
 	local seen = tern.kv.get("usage_alerts")
 	local alerts: { [string]: { resets_at: number, level: number } } = if type(seen) == "table" then seen else {}
 	local changed = false
 	local windows = read_usage()
-	-- Forget the windows the file no longer lists (reset, or gone).
+	-- Forget a window once it has reset. One the file merely doesn't list now
+	-- (a status line update with fewer windows) keeps its state, or it would
+	-- be announced again when it comes back.
 	local present: { [string]: boolean } = {}
 	for _, w in windows do
 		present[w.key] = true
 	end
 	for key in alerts do
-		if not present[key] then
+		if not present[key] and alerts[key].resets_at <= os.time() then
 			alerts[key] = nil
 			changed = true
 		end
@@ -834,8 +843,10 @@ local function check_usage(cx: WindowCx)
 			last.level = level
 			last.resets_at = w.resets_at
 			changed = true
-			local text, sub = describe(w)
-			cx:toast(if level >= 95 then "error" else "info", text, sub)
+			if not muted then
+				local text, sub = describe(w)
+				cx:toast(if level >= 95 then "error" else "info", text, sub)
+			end
 		end
 	end
 	if changed then
@@ -870,7 +881,7 @@ tern.command({
 	icon = "sparkle",
 	run = function(cx: WindowCx)
 		local on = tern.kv.get("usage_alerts_off") == true
-		tern.kv.set("usage_alerts_off", if on then nil else true)
+		tern.kv.set("usage_alerts_off", if on then false else true)
 		cx:toast(
 			"info",
 			if on then "Claude plan usage alerts on" else "Claude plan usage alerts off",
