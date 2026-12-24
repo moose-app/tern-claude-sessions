@@ -760,7 +760,8 @@ local function read_usage(): { UsageWindow }
 		local pct, resets_at = tonumber(w.used_percentage), tonumber(w.resets_at)
 		-- A window that has reset since the file was written shows its old
 		-- number until the next status line update.
-		if pct and resets_at and resets_at > now then
+		-- pct - pct is 0 only for a finite number: inf and NaN stay out.
+		if pct and pct - pct == 0 and resets_at and resets_at > now then
 			table.insert(out, { key = key, name = window_name(key), pct = pct, resets_at = resets_at })
 		end
 	end
@@ -797,9 +798,20 @@ local function in_words(secs: number): string
 	return string.format("%dm", mins)
 end
 
-local function describe(w: UsageWindow): (string, string)
-	return string.format("Claude %s usage at %d%%", w.name, math.floor(w.pct)),
-		"Resets in " .. in_words(w.resets_at - os.time())
+-- One toast's text for all of them: a new toast replaces the last.
+local function describe(windows: { UsageWindow }): (string, string)
+	local first = windows[1]
+	if #windows == 1 then
+		return string.format("Claude %s usage at %d%%", first.name, math.floor(first.pct)),
+			"Resets in " .. in_words(first.resets_at - os.time())
+	end
+	local used: { string } = {}
+	local resets: { string } = {}
+	for _, w in windows do
+		table.insert(used, string.format("%s %d%%", w.name, math.floor(w.pct)))
+		table.insert(resets, w.name .. " in " .. in_words(w.resets_at - os.time()))
+	end
+	return "Claude usage: " .. table.concat(used, " · "), "Resets: " .. table.concat(resets, ", ")
 end
 
 local function check_usage(cx: WindowCx)
@@ -824,6 +836,8 @@ local function check_usage(cx: WindowCx)
 			changed = true
 		end
 	end
+	local crossed: { UsageWindow } = {}
+	local worst = 0
 	for _, w in windows do
 		local level = 0
 		for _, t in limits do
@@ -843,11 +857,13 @@ local function check_usage(cx: WindowCx)
 			last.level = level
 			last.resets_at = w.resets_at
 			changed = true
-			if not muted then
-				local text, sub = describe(w)
-				cx:toast(if level >= 95 then "error" else "info", text, sub)
-			end
+			table.insert(crossed, w)
+			worst = math.max(worst, level)
 		end
+	end
+	if #crossed > 0 and not muted then
+		local text, sub = describe(crossed)
+		cx:toast(if worst >= 95 then "error" else "info", text, sub)
 	end
 	if changed then
 		tern.kv.set("usage_alerts", alerts)
@@ -868,10 +884,8 @@ tern.command({
 			)
 			return
 		end
-		for _, w in windows do
-			local text, sub = describe(w)
-			cx:toast("info", text, sub)
-		end
+		local text, sub = describe(windows)
+		cx:toast("info", text, sub)
 	end,
 })
 
@@ -902,10 +916,6 @@ local function usage_segment(): StatusSegment?
 	local parts: { string } = {}
 	local top = 0
 	for _, w in windows do
-		-- A number the file shouldn't hold (inf, NaN) would make format throw.
-		if w.pct ~= w.pct or math.abs(w.pct) == math.huge then
-			continue
-		end
 		top = math.max(top, w.pct)
 		local label = SHORT_NAMES[w.key]
 		if label == nil then
