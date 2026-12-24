@@ -195,6 +195,10 @@ in `~/.claude/settings.json`.
 For type-checking, `tern plugin types .` writes `tern.d.luau` here; add it
 to `luau-lsp.types.definitionFiles`.
 
+Before committing, run `pre-commit install` once ([pre-commit](https://pre-commit.com))
+so [gitleaks](https://github.com/gitleaks/gitleaks) checks your staged changes
+for secrets.
+
 ## Notes
 
 - The hook's files hold your latest prompt and the tool input of each
