@@ -868,10 +868,14 @@ tern.command({
 			)
 			return
 		end
+		-- One toast: each new one replaces the last.
+		local used: { string } = {}
+		local resets: { string } = {}
 		for _, w in windows do
-			local text, sub = describe(w)
-			cx:toast("info", text, sub)
+			table.insert(used, string.format("%s %d%%", w.name, math.floor(w.pct)))
+			table.insert(resets, w.name .. " in " .. in_words(w.resets_at - os.time()))
 		end
+		cx:toast("info", "Claude usage: " .. table.concat(used, " · "), "Resets: " .. table.concat(resets, ", "))
 	end,
 })
 
