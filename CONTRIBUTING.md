@@ -35,6 +35,7 @@ For first-time setup, also edit `settings.json` as in
 | `plugin.toml` | Manifest |
 | `host.luau` | Host half: reads session files, draws the block |
 | `window.luau` | Window half: commands, key binding, styles, alerts |
+| `dock.luau`, `dock.css` | The list under the file tree |
 | `hook.sh` | Claude Code hook that records session state |
 | `usage.sh` | Status line command that records plan usage |
 | `history.sh` | Lists and scans saved transcripts |

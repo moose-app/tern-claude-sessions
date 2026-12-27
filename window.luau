@@ -936,6 +936,118 @@ local function usage_segment(): StatusSegment?
 	}
 end
 
+-- The session list docked under the file tree, off unless turned on. Tern has
+-- no slot there, so this floats an overlay over the tree's foot and pads the
+-- tree to make room. Both lean on Tern's own class names. Side tabs move the
+-- tree off the left edge, so dock.css hides the panel there.
+local PANEL_FILE = tern.plugin.data .. "/panel.json"
+-- Tern's window state, for the tree's width.
+local STATE_FILE = tern.plugin.data .. "/../../state.json"
+local MAX_ROWS = 8
+-- Heights dock.css gives each part, to size the panel.
+local ROW_PX, HEAD_PX, MORE_PX = 28, 26, 22
+local docked: string? = nil
+
+local function read_json(path: string): any
+	local ok, data = pcall(function()
+		return tern.json.decode(tern.fs.read(path, 256 * 1024))
+	end)
+	return if ok and type(data) == "table" then data else nil
+end
+
+local function undock()
+	if docked then
+		docked = nil
+		tern.ui.unmount("dock")
+		tern.css("dock", "")
+	end
+end
+
+local function dock(cx: WindowCx?)
+	if tern.kv.get("dock") ~= true then
+		undock()
+		return
+	end
+	local data = read_json(PANEL_FILE)
+	local readable = data ~= nil and type(data.rows) == "table"
+	-- Half written: keep what is shown. Nothing shown yet: show no sessions.
+	if not readable and docked then
+		return
+	end
+	local all: { any } = if readable then data.rows else {}
+	local state = read_json(STATE_FILE)
+	local tree = if state and type(state.file_tree) == "table" then state.file_tree else {}
+	local focused = if cx then cx.session:focused() else nil
+	local blocked, working = 0, 0
+	local rows: { any } = {}
+	for _, row in all do
+		blocked += if row.status == "blocked" then 1 else 0
+		working += if row.status == "working" then 1 else 0
+	end
+	-- The cap never hides a blocked row behind others (herdr orders by place).
+	local urgent = math.min(blocked, MAX_ROWS)
+	local spare = MAX_ROWS - urgent
+	for _, row in all do
+		local is_blocked = row.status == "blocked"
+		if (if is_blocked then urgent else spare) > 0 then
+			if is_blocked then
+				urgent -= 1
+			else
+				spare -= 1
+			end
+			row.current = row.pane ~= nil and row.pane == focused
+			table.insert(rows, row)
+		end
+	end
+	local model = { rows = rows, more = #all - #rows, blocked = blocked, working = working }
+	-- 8px above, 8px below and the 1px rule.
+	local height = 17 + HEAD_PX + math.max(1, #rows) * ROW_PX
+	height += if model.more > 0 then MORE_PX else 0
+	local width = tonumber(tree.width) or 254
+	local key = tern.json.encode(model) .. width
+	if key == docked then
+		return
+	end
+	if docked then
+		tern.ui.update("dock", model)
+	else
+		tern.ui.mount("dock", {
+			ui = "dock",
+			slot = "overlay.panel",
+			model = model,
+			event = function(ev, cx: WindowCx)
+				local pane = tonumber(string.match(ev.key, "^pane(%d+)$"))
+				if ev.ev == "click" and pane then
+					local found = cx.session:pane(pane)
+					cx.layout:focus(pane)
+					if found == nil then
+						cx:toast("info", "That session's pane is not in this window")
+					end
+				end
+			end,
+			closed = function()
+				docked = nil
+				tern.css("dock", "")
+			end,
+		})
+	end
+	-- After the mount, so a failed one leaves no gap in the tree.
+	tern.css("dock", string.format(":root { --cs-dock-w: %dpx; --cs-dock-h: %dpx; }\n:root:not(.tabs-v) nav.ft { padding-bottom: %dpx; }", width, height, height))
+	docked = key
+end
+
+tern.command({
+	id = "dock",
+	title = "Toggle Claude sessions under the file tree",
+	icon = "sparkle",
+	run = function(cx: WindowCx)
+		local on = tern.kv.get("dock") ~= true
+		tern.kv.set("dock", on)
+		dock(cx)
+		cx:toast("info", if on then "Claude Sessions docked under the file tree" else "Claude Sessions undocked")
+	end,
+})
+
 -- Every 500 ms: whether the block just started floating (a menu action
 -- floats it without a focus event); every fourth tick, the widget's file
 -- and which panes are busy.
@@ -982,6 +1094,7 @@ local function poll(cx: WindowCx?)
 	if cx then
 		settle(cx)
 	end
+	pcall(dock, cx)
 	tern.timer(500, poll)
 end
 

@@ -9,8 +9,14 @@ question), **working** or **idle**.
 This is an independent project, not affiliated with or endorsed by Anthropic
 or Stencil Labs. "Claude" and "Claude Code" are trademarks of Anthropic.
 
+<img src="docs/file-tree-panel.png" width="300" alt="The Claude Sessions list docked under Tern's file tree">
+
+The optional list under the file tree: each session's status, title and age.
+Click one to jump to its pane.
+
 ## Features
 
+- **Under the file tree:** a short, always visible list (optional).
 - **Live list:** blocked sessions first, with how long each has been in its
   state, its directory, your last prompt and what it is running or asking.
 - **Jump to a session:** focus its pane from the list.
@@ -122,7 +128,16 @@ Other palette commands:
 - **Show Claude plan usage**
 - **Toggle Claude plan usage alerts**
 
-To add the widget, choose *Edit widgets…* in the palette.
+**Toggle Claude sessions under the file tree** (off by default) docks a short
+list below Tern's file tree; click a session to focus its pane. It shows eight
+at most, hides with the tree or side tabs, and relies on Tern's internal class
+names, so a Tern update may break it.
+
+To add the widget, choose *Edit widgets…* in the palette. The same counts and plan usage
+show in the status bar through Tern's *Plugin segments* widget; click a segment
+to show the sessions or each window's reset time.
+
+![Status bar segments for sessions and plan usage, with the usage toast](docs/status-bar.png)
 
 ## Configuration
 

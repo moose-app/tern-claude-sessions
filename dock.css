@@ -1,0 +1,70 @@
+:scope {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  top: auto;
+  right: auto;
+  margin: 0;
+  width: var(--cs-dock-w);
+  height: var(--cs-dock-h);
+  box-sizing: border-box;
+  padding: 8px;
+  overflow: hidden;
+  border-top: 1px solid var(--l2);
+  font-size: 13px;
+}
+:root.tabs-v :scope,
+:root:not(:has(nav.ft.on)) :scope {
+  display: none;
+}
+:scope .head,
+:scope .row,
+:scope .more,
+:scope .empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+:scope .head { height: 26px; font-size: 11px; font-weight: 600; color: var(--t3); }
+:scope .head .name { flex: 1; }
+:scope .count { font-weight: 500; }
+:scope .count.blocked { color: var(--sf-c-error, #d0493f); }
+:scope .row { height: 28px; border-radius: 8px; cursor: pointer; }
+:scope .row:hover { background: var(--l1); }
+:scope .row.outside,
+:scope .row.outside:hover { cursor: default; background: none; }
+:scope .row.current { background: var(--l2); }
+:scope .dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--t3);
+}
+:scope .working .dot {
+  width: 10px;
+  height: 10px;
+  margin: 0 -1px;
+  border: 2px solid color-mix(in srgb, var(--ok, #3fb950) 25%, transparent);
+  border-top-color: var(--ok, #3fb950);
+  border-right-color: var(--ok, #3fb950);
+  animation: cs-dock-spin 1s linear infinite;
+}
+:scope .blocked .dot {
+  border: 0;
+  background: var(--sf-c-error, #d0493f);
+}
+:scope .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:scope .idle .title { color: var(--t3); }
+:scope .age { flex: none; font-size: 11px; color: var(--t3); }
+:scope .more,
+:scope .empty { height: 22px; padding-left: 24px; font-size: 11px; color: var(--t3); }
+@keyframes cs-dock-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :scope .working .dot { animation: none; }
+}

@@ -25,6 +25,8 @@ local STALE_S = 24 * 3600
 -- The widget's view, for the window half's status segment (and its widget,
 -- where this host half has none: Tern 0.9.13 had no host widgets).
 local WIDGET_FILE = tern.plugin.data .. "/widget.json"
+-- The sessions under the file tree, for the window half's docked panel.
+local PANEL_FILE = tern.plugin.data .. "/panel.json"
 local HOST_WIDGETS = tern.chrome ~= nil and tern.chrome.widget ~= nil
 -- The block's last size in cells, for the window half, and when the window
 -- half last moved it: resizes within MOVE_SETTLE_S of a move are the layout's.
@@ -115,6 +117,7 @@ local latest: { Session } = {}
 local problem: string? = nil
 -- What the widget showed last, so windows only hear a change.
 local widget_shown: string? = nil
+local panel_shown: string? = nil
 
 -- History, shared by every open block.
 local history = {
@@ -524,10 +527,24 @@ local function widget_view(): WidgetView
 	}
 end
 
+local function write_panel()
+	local rows: { any } = {}
+	for _, s in latest do
+		-- No seconds: the panel redraws only when a row changes.
+		local ago = if os.time() - s.since < 60 then "now" else age(s.since)
+		table.insert(rows, { status = s.status, title = s.title, project = s.project, age = ago, pane = s.pane })
+	end
+	local text = tern.json.encode({ rows = rows })
+	if text ~= panel_shown and pcall(tern.fs.write, PANEL_FILE, text) then
+		panel_shown = text
+	end
+end
+
 -- One loop for the plugin's life: it re-reads the files, refreshes the widget
 -- when what it shows changed, and re-renders open blocks (their ages tick).
 local function tick()
 	reload()
+	write_panel()
 	local view = widget_view()
 	local shown = view.text .. "\0" .. (view.tone or "") .. "\0" .. (view.title or "")
 	if shown ~= widget_shown then
@@ -1365,4 +1382,5 @@ end
 
 load_cache()
 reload()
+write_panel()
 tern.timer(POLL_MS, tick)

@@ -7,6 +7,10 @@ icon = "sparkle"
 host = "host.luau"
 window = "window.luau"
 
+[ui.dock]
+entry = "dock.luau"
+styles = ["dock.css"]
+
 [[blocks]]
 id = "sessions"
 title = "Claude Sessions"
