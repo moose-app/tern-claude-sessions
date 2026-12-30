@@ -39,14 +39,17 @@ if [ -n "$windows" ] && (umask 077 && mkdir -p "$root"); then
 		tmp=$root/.usage.$$
 		json=$(printf '{"ts":%s,"windows":{%s}}' "$(date +%s)" "$windows")
 		# Every session runs this, each with its own snapshot: merge into what
-		# is there, so a stale session can't lower a window's percentage (same
-		# reset time) or drop a window it doesn't carry.
+		# is there, so a stale session can't bring back an expired window, lower
+		# a window's percentage or drop a window it doesn't carry. Reset times
+		# within 600 s are the same window: how they are reported jitters. Best
+		# effort: there is no lock, and the next update repairs a lost write.
 		if command -v jq >/dev/null 2>&1 && [ -r "$root/usage.json" ]; then
 			merged=$(printf '%s' "$json" | jq -c --slurpfile old "$root/usage.json" --argjson now "$(date +%s)" '
-				.windows as $n
-				| (($old[0].windows // {}) | with_entries(select(.value | type == "object" and (.resets_at // 0) > $now))) as $o
+				def live: (. // {}) | with_entries(select(.value | type == "object" and (.resets_at // 0) > $now));
+				(.windows | live) as $n
+				| ($old[0].windows | live) as $o
 				| .windows = (reduce ($n | keys[]) as $k ($o;
-					.[$k] = (if (.[$k].resets_at? == $n[$k].resets_at and (.[$k].used_percentage // 0) > ($n[$k].used_percentage // 0))
+					.[$k] = (if ((.[$k].resets_at // 0) - $n[$k].resets_at | fabs) <= 600 and (.[$k].used_percentage // 0) > ($n[$k].used_percentage // 0)
 						then .[$k] else $n[$k] end)))' 2>/dev/null) && json=$merged
 		fi
 		printf '%s\n' "$json" >"$tmp" && mv "$tmp" "$root/usage.json" || rm -f "$tmp"
